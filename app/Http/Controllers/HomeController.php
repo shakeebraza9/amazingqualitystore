@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Mail;
 use Symfony\Component\Mime\Part\HtmlPart;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 
 class HomeController extends Controller
@@ -154,113 +155,254 @@ public function home()
     //     return view('theme.shop.shop',compact('data','categories','collections'));
     // }
 
-    public function shop(Request $request)
-    {
-        $data = Product::query();
 
-        // Handle search
-        if($request->has('search') && $request->search != ''){
-            $searchTerm = $request->search;
-            $data->where(function($query) use ($searchTerm) {
-                $query->where('title', 'LIKE', "%{$searchTerm}%")
-                      ->orWhere('slug', 'LIKE', "%{$searchTerm}%")
-                      ->orWhere('sku', 'LIKE', "%{$searchTerm}%")
-                      ->orWhere('details', 'LIKE', "%{$searchTerm}%")
-                      ->orWhere('description', 'LIKE', "%{$searchTerm}%")
-                      ->orWhere('meta_title', 'LIKE', "%{$searchTerm}%")
-                      ->orWhere('meta_description', 'LIKE', "%{$searchTerm}%")
-                      ->orWhere('meta_keywords', 'LIKE', "%{$searchTerm}%");
+
+
+
+public function shop(Request $request)
+{
+    $productModel = new Product();
+    $productTable = $productModel->getTable();
+    $hasVariationsRelation = method_exists($productModel, 'variations');
+
+    $data = $hasVariationsRelation
+        ? Product::with(['variations'])
+        : Product::query();
+
+    // Handle search
+    if ($request->filled('search')) {
+        $searchTerm = $request->search;
+        $data->where(function ($query) use ($searchTerm) {
+            $query->where('title', 'LIKE', "%{$searchTerm}%")
+                  ->orWhere('slug', 'LIKE', "%{$searchTerm}%")
+                  ->orWhere('sku', 'LIKE', "%{$searchTerm}%")
+                  ->orWhere('details', 'LIKE', "%{$searchTerm}%")
+                  ->orWhere('description', 'LIKE', "%{$searchTerm}%")
+                  ->orWhere('meta_title', 'LIKE', "%{$searchTerm}%")
+                  ->orWhere('meta_description', 'LIKE', "%{$searchTerm}%")
+                  ->orWhere('meta_keywords', 'LIKE', "%{$searchTerm}%");
+        });
+    }
+
+    // Handle sorting
+    if ($request->filled('sort')) {
+        $sortBy = $request->input('sort');
+
+        switch ($sortBy) {
+            case 'latest':
+                $data->orderBy('id', 'desc');
+                break;
+            case 'ascending':
+                $data->orderBy('title', 'asc');
+                break;
+            case 'descending':
+                $data->orderBy('title', 'desc');
+                break;
+            case 'low_to_high':
+                $data->orderBy('price', 'asc');
+                break;
+            case 'high_to_low':
+                $data->orderBy('price', 'desc');
+                break;
+            default:
+                $data->orderBy('id', 'desc');
+                break;
+        }
+    } else {
+        $data->orderBy('id', 'desc');
+    }
+
+    // Handle category filter
+    $selectedCategoryId = null;
+    if ($request->filled('category')) {
+        $category = Category::where('slug', $request->category)->first();
+        if (!$category) {
+            return back();
+        }
+        $selectedCategoryId = $category->id;
+        $data->where('category_id', $category->id);
+        $cat = $request->category;
+    } else {
+        $cat = '';
+    }
+
+    // Handle collection filter
+    if ($request->filled('collection')) {
+        $collection = Collection::where('slug', $request->collection)->first();
+        if (!$collection) {
+            return back();
+        }
+
+        $productCollectionIds = ProductCollection::where('collection_id', $collection->id)->pluck('product_id');
+        $data->whereIn('id', $productCollectionIds);
+        $col = $request->collection;
+    } else {
+        $col = '';
+    }
+
+    // Handle Availability (In Stock / Out of Stock) filter accurately
+    $numStockCols = array_values(array_filter(
+        ['stock', 'qty', 'quantity'],
+        fn ($colName) => Schema::hasColumn($productTable, $colName)
+    ));
+    $boolStockCols = array_values(array_filter(
+        ['is_in_stock', 'in_stock', 'is_available'],
+        fn ($colName) => Schema::hasColumn($productTable, $colName)
+    ));
+
+    if ($request->filled('stock')) {
+        $stockFilter = $request->stock;
+
+        if ($stockFilter === 'in_stock') {
+            if (count($numStockCols) > 0 || count($boolStockCols) > 0) {
+                $data->where(function ($query) use ($numStockCols, $boolStockCols) {
+                    $first = true;
+                    foreach ($numStockCols as $colName) {
+                        $query->{$first ? 'where' : 'orWhere'}($colName, '>', 0);
+                        $first = false;
+                    }
+                    foreach ($boolStockCols as $colName) {
+                        $query->{$first ? 'where' : 'orWhere'}($colName, 1);
+                        $first = false;
+                    }
+                });
+            }
+        } elseif ($stockFilter === 'out_of_stock') {
+            if (count($numStockCols) > 0 || count($boolStockCols) > 0) {
+                $data->where(function ($query) use ($numStockCols, $boolStockCols) {
+                    foreach ($numStockCols as $colName) {
+                        $query->where(function ($sub) use ($colName) {
+                            $sub->where($colName, '<=', 0)->orWhereNull($colName);
+                        });
+                    }
+                    foreach ($boolStockCols as $colName) {
+                        $query->where(function ($sub) use ($colName) {
+                            $sub->where($colName, 0)->orWhereNull($colName);
+                        });
+                    }
+                });
+            } else {
+                // Agar products table mein koi stock column hi nahi to out_of_stock par koi match nahi hoga
+                $data->whereRaw('1 = 0');
+            }
+        }
+    }
+
+    // Handle Variation / Swatch filter
+    $availableVariations = collect();
+    if ($hasVariationsRelation) {
+        $variationInstance = $productModel->variations()->getRelated();
+        $variationTable = $variationInstance->getTable();
+
+        $varTextCols = array_values(array_filter(
+            ['title', 'name', 'size', 'color', 'value'],
+            fn ($colName) => Schema::hasColumn($variationTable, $colName)
+        ));
+
+        $varColorCols = array_values(array_filter(
+            ['color_code', 'hex'],
+            fn ($colName) => Schema::hasColumn($variationTable, $colName)
+        ));
+
+        if ($request->filled('variation') && count($varTextCols) > 0) {
+            $selectedVar = $request->variation;
+            $data->whereHas('variations', function ($q) use ($varTextCols, $selectedVar) {
+                $q->where(function ($sub) use ($varTextCols, $selectedVar) {
+                    foreach ($varTextCols as $idx => $colName) {
+                        $sub->{$idx === 0 ? 'where' : 'orWhere'}($colName, $selectedVar);
+                    }
+                });
             });
         }
 
-        // Handle sorting
-        if ($request->has('sort') && $request->sort != '') {
-            $sortBy = $request->input('sort');
-
-            switch ($sortBy) {
-                case 'latest':
-                    $data->orderBy('id', 'desc');
-                    break;
-                case 'ascending':
-                    $data->orderBy('title', 'asc');
-                    break;
-                case 'descending':
-                    $data->orderBy('title', 'desc');
-                    break;
-                case 'low_to_high':
-                    $data->orderBy('price', 'asc');
-                    break;
-                case 'high_to_low':
-                    $data->orderBy('price', 'desc');
-                    break;
-                default:
-                    $data->orderBy('id', 'desc');
-                    break;
-            }
-        } else {
-            $data->orderBy('id', 'desc');
+        $selectCols = array_merge($varTextCols, $varColorCols);
+        if (count($selectCols) > 0) {
+            $availableVariations = DB::table($variationTable)
+                ->select($selectCols)
+                ->distinct()
+                ->limit(24)
+                ->get();
         }
-
-        // Handle category filter
-        if($request->has('category') && $request->category != ''){
-            $category = Category::where('slug', $request->category)->first();
-            if(!$category){
-                return back();
-            }
-            $data->where('category_id', $category->id);
-            $cat=$request->category;
-        }else{
-            $cat='';
-
-        }
-
-        // Handle collection filter
-        if($request->has('collection') && $request->collection != ''){
-            $collection = Collection::where('slug', $request->collection)->first();
-            if(!$collection){
-                return back();
-            }
-
-            $productCollectionIds = ProductCollection::where('collection_id', $collection->id)->pluck('product_id');
-            $data->whereIn('id', $productCollectionIds);
-            $col=$request->collection;
-        }else{
-            $col='';
-
-        }
-        // if ($request->ajax() ) {
-        //     if($request->collection && $request->collection != ''){
-        //     $collection = Collection::where('slug', $request->collection)->first();
-        //     if(!$collection){
-        //         return back();
-        //     }
-
-        //     $productCollectionIds = ProductCollection::where('collection_id', $collection->id)->pluck('product_id');
-        //     $data->whereIn('id', $productCollectionIds);
-        // }
-        // }
-
-        // Pagination
-        $data = $data->paginate(10);
-
-        // Fetch categories and collections for filtering options
-        $categories = Category::with('children.children')->where('is_enable', 1)->whereNull('parent_id')->get();
-        $collections = Collection::where('is_enable', 1)->get();
-
-        // Determine if a category was selected
-        $getcategories = $request->has('category') ? $request->category : null;
-        $getCollection = $request->has('collection') ? $request->collection : null;
-
-        $discountSetting = DB::table('settings')->where('field', 'discount_percent')->first();
-$discountPercent = $discountSetting ? floatval($discountSetting->value) : 0;
-
-foreach ($data as $product) {
-    $discountAmount = ($product->price * $discountPercent) / 100;
-    $product->price = round($product->price - $discountAmount, 2);
-}
-
-        return view('theme.shop.shop', compact('data', 'categories', 'collections', 'getcategories','getCollection','col','cat'));
     }
+
+    // Har page par exact 12 cards
+    $data = $data->paginate(12);
+
+    // Fetch categories and collections for filtering options
+    $categories = Category::with('children.children')->where('is_enable', 1)->whereNull('parent_id')->get();
+    $collections = Collection::where('is_enable', 1)->get();
+
+    $getcategories = $request->filled('category') ? $request->category : null;
+    $getCollection = $request->filled('collection') ? $request->collection : null;
+
+    // Global discount
+    $discountSetting = DB::table('settings')->where('field', 'discount_percent')->first();
+    $discountPercent = $discountSetting ? floatval($discountSetting->value) : 0;
+
+    foreach ($data as $product) {
+        if ($discountPercent > 0) {
+            $discountAmount = ($product->price * $discountPercent) / 100;
+            $product->price = round($product->price - $discountAmount, 2);
+        }
+    }
+
+    // Top Rated Products (sidebar filter ke neeche ke liye)
+    $topRatedQuery = $hasVariationsRelation ? Product::with(['variations']) : Product::query();
+    if (Schema::hasColumn($productTable, 'rating')) {
+        $topRatedQuery->orderBy('rating', 'desc');
+    } else {
+        $topRatedQuery->orderBy('id', 'desc');
+    }
+    $topRatedProducts = $topRatedQuery->limit(4)->get();
+
+    foreach ($topRatedProducts as $topProduct) {
+        if ($discountPercent > 0) {
+            $discountAmount = ($topProduct->price * $discountPercent) / 100;
+            $topProduct->price = round($topProduct->price - $discountAmount, 2);
+        }
+    }
+
+    // Related / Suggestions Products (neeche ke section ke liye)
+    $currentIds = $data->pluck('id')->toArray();
+    $relatedQuery = ($hasVariationsRelation ? Product::with(['variations']) : Product::query())
+        ->whereNotIn('id', $currentIds);
+
+    if ($selectedCategoryId) {
+        $relatedQuery->where('category_id', $selectedCategoryId);
+    }
+
+    $relatedProducts = $relatedQuery->inRandomOrder()->limit(4)->get();
+
+    if ($relatedProducts->count() < 4) {
+        $excludeMore = array_merge($currentIds, $relatedProducts->pluck('id')->toArray());
+        $fallbackProducts = ($hasVariationsRelation ? Product::with(['variations']) : Product::query())
+            ->whereNotIn('id', $excludeMore)
+            ->inRandomOrder()
+            ->limit(4 - $relatedProducts->count())
+            ->get();
+        $relatedProducts = $relatedProducts->merge($fallbackProducts);
+    }
+
+    foreach ($relatedProducts as $relProduct) {
+        if ($discountPercent > 0) {
+            $discountAmount = ($relProduct->price * $discountPercent) / 100;
+            $relProduct->price = round($relProduct->price - $discountAmount, 2);
+        }
+    }
+
+    return view('theme.shop.shop', compact(
+        'data',
+        'categories',
+        'collections',
+        'getcategories',
+        'getCollection',
+        'col',
+        'cat',
+        'topRatedProducts',
+        'relatedProducts',
+        'availableVariations'
+    ));
+}
     public function shopData(Request $request)
     {
         if ($request->ajax()) {
