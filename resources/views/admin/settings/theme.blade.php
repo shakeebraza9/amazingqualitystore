@@ -42,6 +42,23 @@
                                 <input type="hidden" name="topbar_title[type]" value="text">
                             </div>
                         </div>
+
+                        <div class="col-md-6">
+                            <div class="form-group">
+                                <label>Header Color</label>
+                                <input type="text" value="{{ $data['header']['header_color'] ?? '#ffffff' }}" class="form-control" placeholder="e.g. white or #ffffff" name="header_color[value]">
+                                <input type="hidden" name="header_color[type]" value="text">
+                            </div>
+                        </div>
+
+                        <div class="col-md-6">
+                            <div class="form-group">
+                                <label>Header Background Color</label>
+                                <input type="text" value="{{ $data['header']['header_bg_color'] ?? '#000000' }}" class="form-control" placeholder="e.g. black or #000000" name="header_bg_color[value]">
+                                <input type="hidden" name="header_bg_color[type]" value="text">
+                            </div>
+                        </div>
+
                         <div class="col-md-12 text-center pt-5">
                             <button type="submit" class="btn btn-primary">Update</button>
                         </div>
@@ -68,7 +85,8 @@
                                 <label>Logo :</label>
                                 <input type="hidden" name="home_page_banner[type]" value="image">
                                 <select placeholder="Select an option" class="file_manager" name="home_page_banner[value]">
-                                    <option id="{{ $data['homepage']['home_page_banner'] }}" value="{{ $data['homepage']['home_page_banner'] }}">{{ $data['homepage']['home_page_banner'] }}</option>
+                                    @php $banner = $data['homepage']['home_page_banner'] ?? ''; @endphp
+                                    <option id="{{ $banner }}" value="{{ $banner }}">{{ $banner }}</option>
                                 </select>
                             </div>
                         </div>
