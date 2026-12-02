@@ -55,6 +55,14 @@
         #siteNav > li > a {
             padding: 0 10px!important;
         }
+        .btn--secondary:hover{
+            background-color:{{$_s['home_page_bg_color']}};
+            border-color:{{$_s['home_page_bg_color']}};
+        }
+        .btn-outline-light:hover{
+            background-color:{{$_s['home_page_bg_color']}};
+            border-color:{{$_s['home_page_bg_color']}};
+        }
 
        </style>
 
@@ -161,11 +169,11 @@
                 </div>
             </div>
 
-            <div class="footer-bottom">
+            <div class="footer-bottom" style="background-color:{{$_s['home_page_bg_color']}};">
                 <div class="container">
                     <div class="row">
                         <!-- Footer Copyright -->
-                        <div class="col-12 col-sm-12 col-md-12 col-lg-12 copyright text-center">
+                        <div class="col-12 col-sm-12 col-md-12 col-lg-12 copyright text-center" style="color:{{$_s['home_page_text_color']}};">
                             <span>&copy; 2024 Browndev</span> All Rights Reserved.
                         </div>
                         <!-- End Footer Copyright -->

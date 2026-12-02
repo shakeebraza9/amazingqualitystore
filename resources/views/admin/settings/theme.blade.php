@@ -79,18 +79,49 @@
                 <form method="post" enctype="multipart/form-data" action="{{ url('/admin/settings/update') }}">
                     @csrf
                     <div class="row">
-                        <div class="col-md-12">
-                           
-                            <div class="form-group file_manager_parent">                      
+                        <div class="col-md-6">
+                            <div class="form-group file_manager_parent">
                                 <label>Logo :</label>
-                                <input type="hidden" name="home_page_banner[type]" value="image">
-                                <select placeholder="Select an option" class="file_manager" name="home_page_banner[value]">
-                                    @php $banner = $data['homepage']['home_page_banner'] ?? ''; @endphp
-                                    <option id="{{ $banner }}" value="{{ $banner }}">{{ $banner }}</option>
+                                <input type="hidden" name="site_logo[type]" value="image">
+                                @php $logo = $data['homepage']['site_logo'] ?? ''; @endphp
+                                <select data-placeholder="Select an option" class="form-control file_manager" name="site_logo[value]">
+                                    <option value="">Select an option</option>
+                                    @if(!empty($logo))
+                                        <option id="{{ $logo }}" value="{{ $logo }}" selected>{{ $logo }}</option>
+                                    @endif
                                 </select>
                             </div>
                         </div>
-                        <div class="col-md-6 text-center"></div>
+
+                        <div class="col-md-6">
+                            <div class="form-group file_manager_parent">
+                                <label>Home Page Banner :</label>
+                                <input type="hidden" name="home_page_banner[type]" value="image">
+                                @php $banner = $data['homepage']['home_page_banner'] ?? ''; @endphp
+                                <select data-placeholder="Select an option" class="form-control file_manager" name="home_page_banner[value]">
+                                    <option value="">Select an option</option>
+                                    @if(!empty($banner))
+                                        <option id="{{ $banner }}" value="{{ $banner }}" selected>{{ $banner }}</option>
+                                    @endif
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="col-md-6">
+                            <div class="form-group">
+                                <label>Home Page Text Color</label>
+                                <input type="text" value="{{ $data['homepage']['home_page_text_color'] ?? 'white' }}" class="form-control" placeholder="e.g. white or #ffffff" name="home_page_text_color[value]">
+                                <input type="hidden" name="home_page_text_color[type]" value="text">
+                            </div>
+                        </div>
+
+                        <div class="col-md-6">
+                            <div class="form-group">
+                                <label>Home Page Background Color</label>
+                                <input type="text" value="{{ $data['homepage']['home_page_bg_color'] ?? '#000000' }}" class="form-control" placeholder="e.g. black or #000000" name="home_page_bg_color[value]">
+                                <input type="hidden" name="home_page_bg_color[type]" value="text">
+                            </div>
+                        </div>
 
                         <div class="col-md-12">
                             <div class="form-group">
@@ -102,17 +133,25 @@
 
                         <div class="col-md-12">
                             <div class="form-group">
-                                <label>Home Page Text Color</label>
-                                <input type="text" value="{{ $data['homepage']['home_page_text_color'] ?? 'white' }}" class="form-control" placeholder="Home Page Text Color" name="home_page_text_color[value]">
-                                <input type="hidden" name="home_page_text_color[type]" value="text">
-                            </div>
-                        </div>
-
-                        <div class="col-md-12">
-                            <div class="form-group">
                                 <label>Home Page Details</label>
                                 <input type="text" value="{{ $data['homepage']['home_page_details'] ?? 'WE ENJOY WORKING ON THE SERVICES & PRODUCTS. WE PROVIDE AS MUCH AS YOU NEED THEM. THIS HELP US IN DELIVERING YOUR GOALS EASILY. BROWSE THROUGH THE WIDE RANGE OF SERVICES WE PROVIDE.' }}" class="form-control" placeholder="Home Page Details" name="home_page_details[value]">
                                 <input type="hidden" name="home_page_details[type]" value="text">
+                            </div>
+                        </div>
+
+                        <div class="col-md-6">
+                            <div class="form-group">
+                                <label>Hero Button Text</label>
+                                <input type="text" value="{{ $data['homepage']['home_page_btn_text'] ?? 'Shop Now' }}" class="form-control" placeholder="Shop Now" name="home_page_btn_text[value]">
+                                <input type="hidden" name="home_page_btn_text[type]" value="text">
+                            </div>
+                        </div>
+
+                        <div class="col-md-6">
+                            <div class="form-group">
+                                <label>Hero Button Link</label>
+                                <input type="text" value="{{ $data['homepage']['home_page_btn_url'] ?? '/shop' }}" class="form-control" placeholder="/shop" name="home_page_btn_url[value]">
+                                <input type="hidden" name="home_page_btn_url[type]" value="text">
                             </div>
                         </div>
 

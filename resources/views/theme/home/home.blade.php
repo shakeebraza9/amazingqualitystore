@@ -35,21 +35,27 @@
 
         {{-- End  collection--}}
 
-        <div class="section">
-            <div class="hero hero--medium hero__overlay bg-size background-parallax" style="background-image: url('{{$_s['home_page_banner']}}'); background-size: cover; background-position: 50% 31px; background-repeat: no-repeat;">
-                <img class="bg-img blur-up" src="{{$_s['home_page_banner']}}" alt="banner" style="display: none;">
-                <div class="hero__inner">
-                    <div class="container">
-                        <div class="wrap-text text-large center wow fadeIn" style="visibility: visible; animation-name: fadeIn;">
-                            <p class="mega-small-title">{{$_s['site_title']}}</p>
-                            <h2 class="h1 mega-title">Best Collection</h2>
-                            <p class="mega-subtitle">Get Inspired By The Latest And Greatest Trend</p>
-                            <a href="{{URL::to('/shop')}}" class="btn border-btn-1 btn--large">Shop Now</a>
-                        </div>
-                    </div>
+@php
+    $bannerUrl = !empty($_s['home_page_banner']) ? asset($_s['home_page_banner']) : '';
+    $heroTextColor = !empty($_s['home_page_text_color']) ? $_s['home_page_text_color'] : '#ffffff';
+    $heroBgColor = !empty($_s['home_page_bg_color']) ? $_s['home_page_bg_color'] : '#000000';
+@endphp
+
+<div class="section">
+    <div class="hero hero--medium hero__overlay bg-size background-parallax"
+        style="background-color: {{ $heroBgColor }} !important; @if($bannerUrl) background-image: url('{{ $bannerUrl }}'); @endif background-size: cover; background-position: center center; background-repeat: no-repeat; color: {{ $heroTextColor }} !important;">
+        <div class="hero__inner">
+            <div class="container">
+                <div class="wrap-text text-large center wow fadeIn" style="visibility: visible; animation-name: fadeIn; color: {{ $heroTextColor }} !important;">
+                    <p class="mega-small-title" style="color: {{ $heroTextColor }} !important;">{{ $_s['site_title'] ?? '' }}</p>
+                    <h2 class="h1 mega-title" style="color: {{ $heroTextColor }} !important;">{{ !empty($_s['home_page_text']) ? $_s['home_page_text'] : 'Best Collection' }}</h2>
+                    <p class="mega-subtitle" style="color: {{ $heroTextColor }} !important;">{{ !empty($_s['home_page_details']) ? $_s['home_page_details'] : 'Get Inspired By The Latest And Greatest Trend' }}</p>
+                    <a href="{{ URL::to('/shop') }}" class="btn border-btn-1 btn--large" style="color: {{ $heroTextColor }} !important; border-color: {{ $heroTextColor }} !important;">Shop Now</a>
                 </div>
             </div>
         </div>
+    </div>
+</div>
 
 
         <!-- Popular Products -->

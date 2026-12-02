@@ -29,7 +29,7 @@
                             
                             @if($product->is_popular)
                                 <div class="product-labels">
-                                    <span class="lbl pr-label3">Popular</span>
+                                    <span class="lbl pr-label3" style="background-color:{{$_s['home_page_bg_color']}}; color:{{$_s['home_page_text_color']}};">Popular</span>
                                 </div>
                             @endif
                         </a>
