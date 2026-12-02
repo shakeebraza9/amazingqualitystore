@@ -14,7 +14,7 @@ class Menu extends Model
      * The attributes that are mass assignable.
      * @var array<int, string>
      */
-    
+
     protected $fillable = [
         'id',
         'title',
@@ -30,7 +30,13 @@ class Menu extends Model
         return $this->hasMany(MenuItem::class, 'menu_id')->orderBy('sort');
     }
 
+   public function items()
+    {
+        return $this->hasMany(MenuItem::class, 'menu_id')
+                    ->where('parent_id', null)   // केवल top-level items
+                    ->where('is_enable', 1)
+                    ->orderBy('sort');
+    }
 
 
-   
 }

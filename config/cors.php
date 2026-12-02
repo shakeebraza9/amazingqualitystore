@@ -4,31 +4,60 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Cross-Origin Resource Sharing (CORS) Configuration
+    | Paths
     |--------------------------------------------------------------------------
     |
-    | Here you may configure your settings for cross-origin resource sharing
-    | or "CORS". This determines what cross-origin operations may execute
-    | in web browsers. You are free to adjust these settings as needed.
-    |
-    | To learn more: https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS
+    | Yahan specify karo kin routes pe CORS apply hoga.
+    | ['*'] dene ka matlab hai sabhi routes allow.
     |
     */
+    'paths' => ['*'],
 
-    'paths' => ['api/*', 'sanctum/csrf-cookie'],
-
+    /*
+    |--------------------------------------------------------------------------
+    | Allowed Methods
+    |--------------------------------------------------------------------------
+    */
     'allowed_methods' => ['*'],
 
-    'allowed_origins' => ['*'],
+    /*
+    |--------------------------------------------------------------------------
+    | Allowed Origins
+    |--------------------------------------------------------------------------
+    | Yahan specify karo kin domains se request allow karni hai.
+    | Agar aap development me ho to localhost bhi allow kar do.
+    |
+    */
+    'allowed_origins' => ['*'],   // 👈 sab domains allow (secure apps me specific domains better)
 
     'allowed_origins_patterns' => [],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Allowed Headers
+    |--------------------------------------------------------------------------
+    */
     'allowed_headers' => ['*'],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Exposed Headers
+    |--------------------------------------------------------------------------
+    */
     'exposed_headers' => [],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Max Age
+    |--------------------------------------------------------------------------
+    */
     'max_age' => 0,
 
-    'supports_credentials' => false,
+    /*
+    |--------------------------------------------------------------------------
+    | Supports Credentials
+    |--------------------------------------------------------------------------
+    */
+    'supports_credentials' => true,
 
 ];
