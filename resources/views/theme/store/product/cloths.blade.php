@@ -8,37 +8,99 @@
     if($ad->image) $allImages->push(asset('storage/'.$ad->image));
     foreach($ad->gallery ?? [] as $g){ $allImages->push(asset('storage/'.($g->image ?? $g->path ?? ''))); }
     if($allImages->isEmpty()) $allImages->push(asset('theme/assets/images/no-image.png'));
-    function pImg($u){ if(str_starts_with($u,'http')) return $u; if(str_starts_with($u,'storage/')) return asset($u); return asset('storage/'.$u); }
 
-    // ===== SIZE VARIATIONS - S / M / L / XL =====
-    $sizes = []; $sizeKey = null;
-    foreach(['garment_size','size','cloth_size'] as $k){ if(!empty($details[$k])){ $sizeKey = $k; break; } }
+    if(!function_exists('pImg')){
+        function pImg($u){ if(str_starts_with($u,'http')) return $u; if(str_starts_with($u,'storage/')) return asset($u); return asset('storage/'.$u); }
+    }
+
+    // ===== SAFE FLATTEN - Array ko string me badalne wala helper, yehi line 289 ka fix ha =====
+    $flat = function($v) use (&$flat){
+        if(is_null($v)) return '';
+        if(is_bool($v)) return $v ? 'Yes' : 'No';
+        if(is_string($v) || is_numeric($v)) return (string)$v;
+        if(!is_array($v)) return (string)$v;
+        // Agar ye ek variant ha jisme qty/price ha
+        if(isset($v['qty']) || isset($v['price']) || isset($v['colors']) || isset($v['variants'])){
+            $parts = [];
+            if(isset($v['qty'])) $parts[] = 'Qty: '.$v['qty'];
+            if(isset($v['price'])) $parts[] = 'Rs. '.number_format((float)$v['price'],0);
+            if(isset($v['colors']) && is_array($v['colors'])){
+                foreach($v['colors'] as $cn=>$cd){ $parts[] = $cn.' ('.$flat($cd).')'; }
+            }
+            if(isset($v['variants']) && is_array($v['variants'])){
+                foreach($v['variants'] as $sn=>$sd){ $parts[] = $sn.': '.$flat($sd); }
+            }
+            if(!empty($parts)) return implode(', ', $parts);
+        }
+        // Normal array - list ya key:value
+        $out = [];
+        foreach($v as $kk=>$vv){
+            if(is_array($vv)) $out[] = (is_string($kk) ? $kk.': ' : '').$flat($vv);
+            else $out[] = is_string($kk) ? $kk.': '.$vv : $vv;
+        }
+        return implode(', ', $out);
+    };
+
+    // ===== NAYA FORMAT: Size -> Colors -> Qty + Price =====
+    // Seeder wala naam: size_variants, purana naam: garment_size / size
+    $variants = []; $sizeKey = null;
+    foreach(['size_variants','garment_size','size','cloth_size'] as $k){ if(!empty($details[$k])){ $sizeKey = $k; break; } }
+
+    // Size label ko chota karna: "Small (S)" -> "S", "Medium (M)" -> "M"
+    $shortSize = function($s){
+        if(preg_match('/\(([^)]+)\)/', (string)$s, $m)) return $m[1];
+        return (string)$s;
+    };
+
     if($sizeKey){
         $raw = $details[$sizeKey];
-        if(is_array($raw) && isset($raw['enabled'])){
-            foreach($raw['enabled'] as $opt => $on){ if(!$on) continue; $qty = $raw['qty'][$opt] ?? 1; $sizes[] = ['label'=>$opt,'qty'=>(int)$qty,'available'=>(int)$qty>0]; }
-            if(empty($sizes) && !empty($raw['qty'])){ foreach($raw['qty'] as $opt=>$qty){ $sizes[] = ['label'=>$opt,'qty'=>(int)$qty,'available'=>(int)$qty>0]; } }
-        } elseif(is_array($raw)){ foreach($raw as $opt){ if(is_string($opt)) $sizes[] = ['label'=>$opt,'qty'=>1,'available'=>true]; } }
-        elseif(is_string($raw)){ $sizes[] = ['label'=>$raw,'qty'=>1,'available'=>true]; }
+        if(is_array($raw) && !empty($raw['variants']) && is_array($raw['variants'])){
+            foreach($raw['variants'] as $sizeLabelRaw => $sizeData){
+                $sizeLabel = $shortSize($sizeLabelRaw);
+                $cols = [];
+                $colorsRaw = $sizeData['colors'] ?? [];
+                if(is_array($colorsRaw)){
+                    foreach($colorsRaw as $colorName => $colorData){
+                        if(is_array($colorData)){
+                            if(isset($colorData['enabled']) && !$colorData['enabled']) continue;
+                            $cols[] = ['label'=>$colorName,'qty'=>(int)($colorData['qty'] ?? 0),'price'=>(float)($colorData['price'] ?? $ad->price),'available'=>(int)($colorData['qty'] ?? 0)>0];
+                        } else {
+                            $cols[] = ['label'=>$colorData,'qty'=>(int)($sizeData['qty'] ?? 1),'price'=>(float)($sizeData['price'] ?? $ad->price),'available'=>true];
+                        }
+                    }
+                }
+                if(empty($cols)){
+                    $topColors = $details['colors'] ?? $details['color'] ?? $details['colour'] ?? [];
+                    if(is_array($topColors)) foreach($topColors as $c){ if(is_string($c)) $cols[] = ['label'=>$c,'qty'=>(int)($raw['qty'][$sizeLabelRaw] ?? 1),'price'=>(float)($raw['price'][$sizeLabelRaw] ?? $ad->price),'available'=>true]; }
+                }
+                $totalQty = collect($cols)->sum('qty');
+                $variants[] = ['label'=>$sizeLabel,'full_label'=>$sizeLabelRaw,'colors'=>$cols,'qty'=>$totalQty,'price'=>(float)(collect($cols)->first()['price'] ?? $ad->price),'available'=>$totalQty>0 || !empty($cols)];
+            }
+        }
+        elseif(is_array($raw) && isset($raw['enabled'])){
+            $topColors = $details['colors'] ?? $details['color'] ?? $details['colour'] ?? [];
+            if(!is_array($topColors)) $topColors = [$topColors];
+            foreach($raw['enabled'] as $opt => $on){
+                if(!$on) continue;
+                $cols = [];
+                foreach($topColors as $c){ if(is_string($c)) $cols[] = ['label'=>$c,'qty'=>(int)($raw['qty'][$opt] ?? 1),'price'=>(float)($raw['price'][$opt] ?? $ad->price),'available'=>(int)($raw['qty'][$opt] ?? 1)>0]; }
+                $variants[] = ['label'=>$shortSize($opt),'full_label'=>$opt,'colors'=>$cols,'qty'=>(int)($raw['qty'][$opt] ?? 1),'price'=>(float)($raw['price'][$opt] ?? $ad->price),'available'=>(int)($raw['qty'][$opt] ?? 1)>0];
+            }
+        }
+        elseif(is_string($raw)){ $variants[] = ['label'=>$shortSize($raw),'full_label'=>$raw,'colors'=>[['label'=>'Black','qty'=>1,'price'=>(float)$ad->price,'available'=>true]],'qty'=>1,'price'=>(float)$ad->price,'available'=>true]; }
     }
-    if(empty($sizes)){ $sizes = [['label'=>'S','qty'=>5,'available'=>true],['label'=>'M','qty'=>8,'available'=>true],['label'=>'L','qty'=>3,'available'=>true],['label'=>'XL','qty'=>0,'available'=>false]]; $noSizeData = true; } else $noSizeData = false;
-    $firstAvail = collect($sizes)->firstWhere('available', true) ?? $sizes[0];
-    $maxQty = $firstAvail['qty'];
 
-    // ===== COLOR VARIATIONS =====
-    $colors = []; $colorKey = null;
-    foreach(['color','colour','colors'] as $k){ if(!empty($details[$k])){ $colorKey = $k; break; } }
-    if($colorKey){
-        $raw = $details[$colorKey];
-        if(is_array($raw) && isset($raw['enabled'])){ foreach($raw['enabled'] as $opt=>$on){ if($on) $colors[] = $opt; } }
-        elseif(is_array($raw)){ foreach($raw as $opt){ if(is_string($opt)) $colors[] = $opt; } }
-        elseif(is_string($raw)){ $colors = explode(',', $raw); $colors = array_map('trim',$colors); }
-    }
-    if(empty($colors)) $colors = ['Black','White','Navy','Beige'];
-    $firstColor = $colors[0];
-    $colorMap = ['black'=>'#111','white'=>'#f8f8f8','navy'=>'#1e3a5f','beige'=>'#e8dcc8','grey'=>'#9ca3af','gray'=>'#9ca3af','brown'=>'#7c4a2d','blue'=>'#2563eb','red'=>'#dc2626','green'=>'#16a34a','pink'=>'#ec4899','maroon'=>'#7f1d1d','cream'=>'#fef3c7','olive'=>'#6b7c2e','khaki'=>'#c3b091'];
+    if(empty($variants)){
+        $variants = [['label'=>'One Size','full_label'=>'One Size','colors'=>[['label'=>'Default','qty'=>99,'price'=>(float)$ad->price,'available'=>true]],'qty'=>99,'price'=>(float)$ad->price,'available'=>true]];
+        $noSizeData = true;
+    } else $noSizeData = false;
 
-    // ===== SELLER =====
+    $firstSize = collect($variants)->firstWhere('available', true) ?? $variants[0];
+    $firstColor = $firstSize['colors'][0] ?? ['label'=>'Default','qty'=>99,'price'=>(float)$ad->price,'available'=>true];
+    $maxQty = $firstColor['qty'];
+    $basePrice = (float)($firstColor['price'] ?? $ad->price);
+    $colorMap = ['black'=>'#111','white'=>'#f8f8f8','navy'=>'#1e3a5f','navy blue'=>'#1e3a5f','beige'=>'#e8dcc8','grey'=>'#9ca3af','gray'=>'#9ca3af','brown'=>'#7c4a2d','blue'=>'#2563eb','red'=>'#dc2626','green'=>'#16a34a','pink'=>'#ec4899','maroon'=>'#7f1d1d','cream'=>'#fef3c7','olive'=>'#6b7c2e','khaki'=>'#c3b091'];
+
     $seller = $ad->user ?? null;
     $sellerName = $seller->name ?? $ad->seller_name ?? $ad->name ?? 'Verified Seller';
     $sellerPhone = $ad->phone ?? $seller->phone ?? null;
@@ -50,7 +112,6 @@
     if($waNum && strlen($waNum)==11 && str_starts_with($waNum,'03')) $waNum = '92'.substr($waNum,1);
     if($waNum && strlen($waNum)==10) $waNum = '92'.$waNum;
 
-    // ===== REVIEWS =====
     $dbReviews = collect([]);
     try{ if(\Illuminate\Support\Facades\Schema::hasTable('reviews')){ $dbReviews = \App\Models\Review::where('ad_id',$ad->id)->latest()->get(); } }catch(\Exception $e){}
     $reviews = $dbReviews->count() ? $dbReviews->map(function($r){ return ['name'=>$r->name ?? 'Customer','rating'=>(int)($r->rating ?? 5),'text'=>$r->comment ?? $r->review ?? '','date'=> $r->created_at ? $r->created_at->format('d M Y') : '','variation'=>$r->variation ?? '']; })->toArray() : [
@@ -93,7 +154,6 @@
     .pill.active small{color:{{ $hdrBg }}}
     .pill.disabled{opacity:.4;cursor:not-allowed;text-decoration:line-through;background:#f9fafb}
     .stock{font-size:13.5px;font-weight:700;margin-top:10px}.stock.in{color:#16a34a}.stock.out{color:#dc2626}
-    /* COLOR */
     .color-row{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
     .color-dot{width:38px;height:38px;border-radius:50%;border:2px solid #e5e7eb;cursor:pointer;position:relative;transition:.15s}
     .color-dot.active{border-color:{{ $hdrBg }};box-shadow:0 0 0 3px {{ $hdrBg }}33;transform:scale(1.08)}
@@ -149,98 +209,66 @@
 
 <div class="pp">
     <div class="crumb"><a href="{{ url('/') }}">Home</a> / <a href="{{ url('/store') }}">Store</a> / <a href="{{ url('/store/cloths') }}">Cloths</a> / {{ Str::limit($ad->title, 40) }}</div>
-
     <div class="top">
         <div class="gal">
             <img id="mainImg" class="main-img" src="{{ pImg($allImages[0]) }}" alt="{{ $ad->title }}">
-            <div class="thumbs">
-                @foreach($allImages as $i=>$img)
-                    <img src="{{ pImg($img) }}" class="{{ $i==0?'active':'' }}" onclick="changeImg(this)">
-                @endforeach
-            </div>
-            <div class="trust"><span>✅ Premium Fabric</span><span>🚚 Fast Delivery</span><span>↩️ 7 Days Exchange</span><span>🔒 Secure Order</span></div>
+            <div class="thumbs">@foreach($allImages as $i=>$img)<img src="{{ pImg($img) }}" class="{{ $i==0?'active':'' }}" onclick="changeImg(this)">@endforeach</div>
+            <div class="trust"><span>✅ Premium Fabric</span><span>🚚 Fast Delivery</span><span>↩ 7 Days Exchange</span><span>🔒 Secure Order</span></div>
         </div>
-
         <div>
             <span class="badge-p">👕 Cloths • {{ $ad->category }}</span>
             <h1 class="title">{{ $ad->title }}</h1>
             <div class="meta">📍 {{ $sellerCity }} • {{ $ad->created_at->diffForHumans() }} • 👁 {{ $ad->views ?? 0 }} views</div>
             <div class="rate-row"><span class="stars">{{ $stars(round($avgRating)) }}</span><b>{{ $avgRating }}</b><span style="color:#888;font-size:13px">({{ $totalReviews }} reviews)</span><a href="#reviews" style="color:{{ $hdrBg }};font-size:13px;font-weight:700;text-decoration:none">See reviews ↓</a></div>
-
             <div class="price-box">
-                <div class="price">Rs. <span id="priceVal">{{ number_format($ad->price,0) }}</span> <span class="old">Rs. {{ number_format($ad->price*1.25,0) }}</span> <span class="save">SAVE 20%</span></div>
+                <div class="price">Rs. <span id="priceVal">{{ number_format($basePrice,0) }}</span> <span class="old" id="oldPrice">Rs. {{ number_format($basePrice*1.25,0) }}</span> <span class="save">SAVE 20%</span></div>
                 <small>• Negotiable • Cash on Delivery available</small>
-                <div style="font-size:13px;margin-top:8px;color:#555">Total (<span id="qtyLabel">1</span> x <span id="varLabel2">{{ $firstAvail['label'] }} • {{ $firstColor }}</span>): <b id="totalPrice" style="color:{{ $hdrBg }};font-size:16px">Rs. {{ number_format($ad->price,0) }}</b></div>
+                <div style="font-size:13px;margin-top:8px;color:#555">Total (<span id="qtyLabel">1</span> x <span id="varLabel2">{{ $firstSize['label'] }} • {{ $firstColor['label'] }}</span>): <b id="totalPrice" style="color:{{ $hdrBg }};font-size:16px">Rs. {{ number_format($basePrice,0) }}</b></div>
             </div>
-
-            {{-- SIZE --}}
             <div class="var-box">
-                <div class="var-label">Select Size: <span id="selectedVarLabel">— {{ $firstAvail['label'] }}</span> <span class="size-guide" onclick="document.getElementById('sizeGuide').style.display = document.getElementById('sizeGuide').style.display==='none' ? 'block' : 'none'">📏 Size Guide</span></div>
+                <div class="var-label">Select Size: <span id="selectedVarLabel">— {{ $firstSize['label'] }}</span> <span class="size-guide" onclick="document.getElementById('sizeGuide').style.display = document.getElementById('sizeGuide').style.display==='none' ? 'block' : 'none'">📏 Size Guide</span></div>
                 <div class="pills" id="varPills">
-                    @foreach($sizes as $v)
-                        <button type="button" class="pill {{ $v['available'] ? '' : 'disabled' }} {{ $v['label']==$firstAvail['label'] ? 'active' : '' }}" data-label="{{ $v['label'] }}" data-qty="{{ $v['qty'] }}" {{ $v['available'] ? '' : 'disabled' }} onclick="selectVar(this)">{{ $v['label'] }}<small>{{ $v['available'] ? $v['qty'].' in stock' : 'Out of stock' }}</small></button>
+                    @foreach($variants as $v)
+                        <button type="button" class="pill {{ $v['available'] ? '' : 'disabled' }} {{ $v['label']==$firstSize['label'] ? 'active' : '' }}" data-label="{{ $v['label'] }}" data-qty="{{ $v['qty'] }}" {{ $v['available'] ? '' : 'disabled' }} onclick="selectVar(this)">{{ $v['label'] }}<small>{{ $v['available'] ? $v['qty'].' in stock' : 'Out of stock' }}</small></button>
                     @endforeach
                 </div>
-                <div class="stock {{ $firstAvail['available'] ? 'in' : 'out' }}" id="stockLine">@if($firstAvail['available']) ✅ In Stock — {{ $firstAvail['qty'] }} available (Size {{ $firstAvail['label'] }}) @else ❌ Out of Stock @endif</div>
+                <div class="stock {{ $firstColor['available'] ? 'in' : 'out' }}" id="stockLine">@if($firstColor['available']) ✅ In Stock — {{ $firstColor['qty'] }} available (Size {{ $firstSize['label'] }} • {{ $firstColor['label'] }}) @else ❌ Out of Stock @endif</div>
                 <div id="sizeGuide" style="display:none;background:#f8fafc;border-radius:12px;padding:14px;margin-top:12px">
                     <b style="font-size:13px">📏 Size Guide (Chest / Length)</b>
                     <table class="size-table"><tr><th>Size</th><th>Chest</th><th>Length</th><th>Shoulder</th></tr><tr><td>S</td><td>38"</td><td>27"</td><td>17"</td></tr><tr><td>M</td><td>40"</td><td>28"</td><td>18"</td></tr><tr><td>L</td><td>42"</td><td>29"</td><td>19"</td></tr><tr><td>XL</td><td>44"</td><td>30"</td><td>20"</td></tr></table>
-                    <div style="font-size:12px;color:#888;margin-top:6px">Agar size me doubt ho to seller ko apna chest size WhatsApp kar do, wo suggest kar de ga.</div>
                 </div>
             </div>
-
-            {{-- COLOR --}}
             <div class="var-box">
-                <div class="var-label">Select Color: <span id="selectedColorLabel">— {{ $firstColor }}</span></div>
+                <div class="var-label">Select Color: <span id="selectedColorLabel">— {{ $firstColor['label'] }}</span></div>
                 <div class="color-row" id="colorRow">
-                    @foreach($colors as $c)
-                        @php $hex = $colorMap[strtolower(trim($c))] ?? '#ddd'; @endphp
-                        <button type="button" class="color-dot {{ $c==$firstColor ? 'active' : '' }}" style="background:{{ $hex }};{{ strtolower(trim($c))=='white' ? 'border-color:#ddd' : '' }}" data-color="{{ $c }}" title="{{ $c }}" onclick="selectColor(this)"></button>
+                    @foreach($firstSize['colors'] as $c)
+                        @php $hex = $colorMap[strtolower(trim($c['label']))] ?? '#ddd'; @endphp
+                        <button type="button" class="color-dot {{ $c['label']==$firstColor['label'] ? 'active' : '' }}" style="background:{{ $hex }};{{ strtolower(trim($c['label']))=='white' ? 'border-color:#ddd' : '' }};{{ !$c['available'] ? 'opacity:.35' : '' }}" data-color="{{ $c['label'] }}" data-qty="{{ $c['qty'] }}" data-price="{{ $c['price'] }}" title="{{ $c['label'] }} - Rs. {{ number_format($c['price'],0) }} ({{ $c['qty'] }} left)" onclick="selectColor(this)"></button>
                     @endforeach
                 </div>
-                <div style="font-size:12px;color:#888;margin-top:8px">Available: {{ implode(', ', $colors) }}</div>
+                <div style="font-size:12px;color:#888;margin-top:8px" id="colorAvailText">Available: @foreach($firstSize['colors'] as $c) {{ $c['label'] }} (Rs. {{ number_format($c['price'],0) }}, {{ $c['qty'] }} left){{ !$loop->last ? ',' : '' }} @endforeach</div>
             </div>
-
-            {{-- QUANTITY --}}
             <div class="qty-row">
                 <span style="font-size:12px;font-weight:800;letter-spacing:.06em">QUANTITY:</span>
                 <div class="qty-box"><button type="button" onclick="changeQty(-1)">−</button><input id="qtyInput" value="1" readonly><button type="button" onclick="changeQty(1)">+</button></div>
                 <span id="qtyHint" style="font-size:12px;color:#888">Max {{ $maxQty }} available</span>
             </div>
-
             <div class="btns">
                 <button class="btn-buy" onclick="openBuyModal()">🛒 BUY NOW</button>
-                <a class="btn-wa" id="whatsBtn" href="https://wa.me/{{ $waNum }}?text={{ urlencode('Hi, I want '.$ad->title.' (Size '.$firstAvail['label'].', Color '.$firstColor.') - Qty: 1') }}" target="_blank">💬 WhatsApp Order</a>
+                <a class="btn-wa" id="whatsBtn" href="https://wa.me/{{ $waNum }}?text={{ urlencode('Hi, I want '.$ad->title.' (Size '.$firstSize['label'].', Color '.$firstColor['label'].') - Qty: 1') }}" target="_blank">💬 WhatsApp Order</a>
             </div>
             @if($sellerPhone)<a class="btn-call" href="tel:{{ $sellerPhone }}">📞 CALL SELLER — {{ $sellerPhone }}</a>@endif
-            <div class="del" style="margin-top:14px">🚚 <b>Delivery:</b> Karachi me same-day, baaki cities 2-3 days<br>💵 <b>Payment:</b> Cash on Delivery / JazzCash / Bank Transfer<br>↩️ <b>Exchange:</b> 7 days size exchange agar tag na utra ho</div>
+            <div class="del" style="margin-top:14px">🚚 <b>Delivery:</b> Karachi me same-day, baaki cities 2-3 days<br>💵 <b>Payment:</b> Cash on Delivery / JazzCash / Bank Transfer<br>↩ <b>Exchange:</b> 7 days size exchange agar tag na utra ho</div>
         </div>
     </div>
-
-    {{-- SELLER --}}
     <div class="sec">
         <h2>👤 Seller Details</h2>
         <div class="seller">
-            <div class="seller-left">
-                <div class="avatar">{{ $sellerInitial }}</div>
-                <div>
-                    <div class="seller-name">{{ $sellerName }} <span class="verified">✓ Verified Seller</span></div>
-                    <div class="seller-meta">📍 {{ $sellerCity }} • Joined {{ $sellerSince ? \Carbon\Carbon::parse($sellerSince)->format('M Y') : 'Recently' }}<br>@if($sellerPhone)📞 {{ $sellerPhone }} @endif • ⚡ Usually replies within 1 hour</div>
-                </div>
-            </div>
-            <div class="seller-stats">
-                <div><b>{{ $sellerListings }}</b><span>Active Listings</span></div>
-                <div><b>{{ $avgRating }} ★</b><span>Seller Rating</span></div>
-                <div><b>{{ $totalReviews }}</b><span>Reviews</span></div>
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
-                @if($sellerPhone)<a class="btn-view" href="https://wa.me/{{ $waNum }}?text={{ urlencode('Hi '.$sellerName.', I saw your ad: '.$ad->title) }}" target="_blank">💬 Chat Seller</a>@endif
-                <a class="btn-view" style="background:#f1f5f9;color:#111" href="{{ url('/store?seller='.urlencode($sellerName)) }}">View All Ads →</a>
-            </div>
+            <div class="seller-left"><div class="avatar">{{ $sellerInitial }}</div><div><div class="seller-name">{{ $sellerName }} <span class="verified">✓ Verified Seller</span></div><div class="seller-meta">📍 {{ $sellerCity }} • Joined {{ $sellerSince ? \Carbon\Carbon::parse($sellerSince)->format('M Y') : 'Recently' }}<br>@if($sellerPhone)📞 {{ $sellerPhone }} @endif • ⚡ Usually replies within 1 hour</div></div></div>
+            <div class="seller-stats"><div><b>{{ $sellerListings }}</b><span>Active Listings</span></div><div><b>{{ $avgRating }} ★</b><span>Seller Rating</span></div><div><b>{{ $totalReviews }}</b><span>Reviews</span></div></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">@if($sellerPhone)<a class="btn-view" href="https://wa.me/{{ $waNum }}?text={{ urlencode('Hi '.$sellerName.', I saw your ad: '.$ad->title) }}" target="_blank">💬 Chat Seller</a>@endif<a class="btn-view" style="background:#f1f5f9;color:#111" href="{{ url('/store?seller='.urlencode($sellerName)) }}">View All Ads →</a></div>
         </div>
     </div>
-
-    {{-- DESCRIPTION + SPECS --}}
     <div class="sec">
         <h2>📝 Description & Details</h2>
         <div class="desc-card">
@@ -248,141 +276,62 @@
             @if(!empty($details))
             <div class="spec-grid">
                 @foreach($details as $k=>$v)
-                    @if(in_array($k, [$sizeKey, $colorKey])) @continue @endif
-                    <div><b>{{ ucwords(str_replace('_',' ',$k)) }}</b><span>@if(is_array($v)){{ implode(', ', array_map(function($a,$b){ return is_string($a) ? "$a: $b" : $b; }, array_keys($v), array_values($v))) }}@else{{ $v }}@endif</span></div>
+                    {{-- FIX: yahi thi line 289, ab $flat() use ho raha ha, array kabhi direct echo nahi hoga --}}
+                    @if(in_array($k, [$sizeKey, 'colors','color','colour'])) @continue @endif
+                    <div><b>{{ ucwords(str_replace('_',' ',$k)) }}</b><span>{{ $flat($v) }}</span></div>
                 @endforeach
+                <div style="grid-column:1/-1"><b>Size / Color / Price / Stock</b><span>@foreach($variants as $vv) {{ $vv['label'] }}: @foreach($vv['colors'] as $cc) {{ $cc['label'] }} (Rs. {{ number_format($cc['price'],0) }}, Qty {{ $cc['qty'] }}){{ !$loop->last ? ',' : '' }} @endforeach {{ !$loop->last ? ' | ' : '' }} @endforeach</span></div>
             </div>
             @endif
         </div>
     </div>
-
-    {{-- REVIEWS --}}
     <div class="sec" id="reviews">
         <h2>⭐ Customer Reviews ({{ $totalReviews }})</h2>
-        <div class="rev-summary">
-            <div><div class="rev-big">{{ $avgRating }}<small>out of 5 ★</small></div><div class="stars" style="text-align:center">{{ $stars(round($avgRating)) }}</div><div style="text-align:center;font-size:12px;color:#888;margin-top:6px">Based on {{ $totalReviews }} reviews</div></div>
-            <div>
-                @for($s=5;$s>=1;$s--) @php $pct = $totalReviews ? round(collect($reviews)->where('rating',$s)->count()/$totalReviews*100) : ($s==5?70:($s==4?20:0)); @endphp
-                <div class="bar-row"><span style="width:28px">{{ $s }} ★</span><div class="bar"><i style="width:{{ $pct }}%"></i></div><span style="width:36px;text-align:right">{{ $pct }}%</span></div> @endfor
-            </div>
-        </div>
-        <div id="reviewList">
-            @foreach($reviews as $rv)
-            <div class="rev-card">
-                <div class="rev-head"><div class="rev-ava">{{ strtoupper(mb_substr($rv['name'],0,1)) }}</div><div style="flex:1"><b>{{ $rv['name'] }}</b> @if(!empty($rv['variation']))<span style="font-size:11px;background:#fdf2f8;color:{{ $hdrBg }};padding:3px 8px;border-radius:999px;font-weight:700">Bought: {{ $rv['variation'] }}</span>@endif<div style="font-size:12px;color:#888">{{ $rv['date'] }} • Verified Purchase ✓</div></div><span class="stars" style="font-size:15px">{{ $stars($rv['rating']) }}</span></div>
-                <p style="font-size:14.5px;line-height:1.7;color:#444;margin:12px 0 0">{{ $rv['text'] }}</p>
-            </div>
-            @endforeach
-        </div>
-        <div class="rev-form">
-            <h3 style="margin:0 0 4px;font-size:17px;font-weight:800">✍️ Write a Review</h3><p style="font-size:13px;color:#888;margin:0 0 14px">Apna experience share karo — fitting, fabric, delivery kesi thi?</p>
-            <div style="margin-bottom:10px"><span style="font-size:12px;font-weight:800">YOUR RATING:</span><div class="star-input" id="starInput"><span data-v="1">★</span><span data-v="2">★</span><span data-v="3">★</span><span data-v="4">★</span><span data-v="5">★</span></div></div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><input id="revName" placeholder="Your Name *"><input id="revVar" placeholder="Which size/color you bought? e.g. M • Black"></div>
-            <textarea id="revText" rows="3" placeholder="Fabric kesa tha? Size perfect tha? Delivery kesi thi?"></textarea>
-            <button class="btn-submit" onclick="submitReview()">Submit Review →</button>
-            <span id="revMsg" style="font-size:13px;color:#16a34a;font-weight:700;margin-left:10px"></span>
-        </div>
+        <div class="rev-summary"><div><div class="rev-big">{{ $avgRating }}<small>out of 5 ★</small></div><div class="stars" style="text-align:center">{{ $stars(round($avgRating)) }}</div><div style="text-align:center;font-size:12px;color:#888;margin-top:6px">Based on {{ $totalReviews }} reviews</div></div><div>@for($s=5;$s>=1;$s--) @php $pct = $totalReviews ? round(collect($reviews)->where('rating',$s)->count()/$totalReviews*100) : ($s==5?70:($s==4?20:0)); @endphp<div class="bar-row"><span style="width:28px">{{ $s }} ★</span><div class="bar"><i style="width:{{ $pct }}%"></i></div><span style="width:36px;text-align:right">{{ $pct }}%</span></div> @endfor</div></div>
+        <div id="reviewList">@foreach($reviews as $rv)<div class="rev-card"><div class="rev-head"><div class="rev-ava">{{ strtoupper(mb_substr($rv['name'],0,1)) }}</div><div style="flex:1"><b>{{ $rv['name'] }}</b> @if(!empty($rv['variation']))<span style="font-size:11px;background:#fdf2f8;color:{{ $hdrBg }};padding:3px 8px;border-radius:999px;font-weight:700">Bought: {{ $rv['variation'] }}</span>@endif<div style="font-size:12px;color:#888">{{ $rv['date'] }} • Verified Purchase ✓</div></div><span class="stars" style="font-size:15px">{{ $stars($rv['rating']) }}</span></div><p style="font-size:14.5px;line-height:1.7;color:#444;margin:12px 0 0">{{ $rv['text'] }}</p></div>@endforeach</div>
+        <div class="rev-form"><h3 style="margin:0 0 4px;font-size:17px;font-weight:800">✍ Write a Review</h3><p style="font-size:13px;color:#888;margin:0 0 14px">Apna experience share karo — fitting, fabric, delivery kesi thi?</p><div style="margin-bottom:10px"><span style="font-size:12px;font-weight:800">YOUR RATING:</span><div class="star-input" id="starInput"><span data-v="1">★</span><span data-v="2">★</span><span data-v="3">★</span><span data-v="4">★</span><span data-v="5">★</span></div></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><input id="revName" placeholder="Your Name *"><input id="revVar" placeholder="Which size/color you bought? e.g. M • Black"></div><textarea id="revText" rows="3" placeholder="Fabric kesa tha? Size perfect tha? Delivery kesi thi?"></textarea><button class="btn-submit" onclick="submitReview()">Submit Review →</button><span id="revMsg" style="font-size:13px;color:#16a34a;font-weight:700;margin-left:10px"></span></div>
     </div>
-
-    @if($related->count())
-    <div class="sec"><h2>👕 You May Also Like</h2><div class="rel-grid">@foreach($related as $r)<div class="rel"><a href="{{ route('store.show',$r->id) }}"><img src="{{ $r->image ? asset('storage/'.$r->image) : asset('theme/assets/images/no-image.png') }}"></a><div class="rel-body"><a href="{{ route('store.show',$r->id) }}">{{ Str::limit($r->title,45) }}</a><div style="color:{{ $hdrBg }};font-weight:800;margin-top:6px">Rs. {{ number_format($r->price,0) }}</div><div style="font-size:12px;color:#888">⭐ {{ $avgRating }} • {{ $r->city ?? '' }}</div></div></div>@endforeach</div></div>
-    @endif
+    @if($related->count())<div class="sec"><h2>👕 You May Also Like</h2><div class="rel-grid">@foreach($related as $r)<div class="rel"><a href="{{ route('store.show',$r->id) }}"><img src="{{ $r->image ? asset('storage/'.$r->image) : asset('theme/assets/images/no-image.png') }}"></a><div class="rel-body"><a href="{{ route('store.show',$r->id) }}">{{ Str::limit($r->title,45) }}</a><div style="color:{{ $hdrBg }};font-weight:800;margin-top:6px">Rs. {{ number_format($r->price,0) }}</div><div style="font-size:12px;color:#888">⭐ {{ $avgRating }} • {{ $r->city ?? '' }}</div></div></div>@endforeach</div></div>@endif
 </div>
-
-{{-- BUY NOW MODAL --}}
-<div class="modal-bg" id="buyModal" onclick="if(event.target===this) closeBuyModal()">
-    <div class="modal">
-        <div style="display:flex;justify-content:space-between;align-items:start"><h3>🛒 Confirm Your Order</h3><button onclick="closeBuyModal()" style="border:0;background:#f1f5f9;border-radius:50%;width:32px;height:32px;cursor:pointer;font-size:16px">✕</button></div>
-        <p>Neeche apni details bharo, order seller ko WhatsApp pe chala jaye ga.</p>
-        <label>Your Name *</label><input id="ordName" placeholder="e.g. Ahmed Khan">
-        <label>Phone Number *</label><input id="ordPhone" placeholder="03xx-xxxxxxx">
-        <label>Delivery Address *</label><textarea id="ordAddr" rows="2" placeholder="Full address with city"></textarea>
-        <label>Payment Method</label><select id="ordPay"><option>Cash on Delivery</option><option>JazzCash</option><option>Bank Transfer</option></select>
-        <div class="order-sum"><b>Order Summary</b><br>{{ $ad->title }}<br>Size: <b id="sumVar">{{ $firstAvail['label'] }}</b> • Color: <b id="sumColor">{{ $firstColor }}</b> • Qty: <b id="sumQty">1</b> • Price: <b id="sumPrice">Rs. {{ number_format($ad->price,0) }}</b><br>Delivery: <b>Rs. 250</b> (Karachi) / 350 (Other Cities)<br><b>Total: <span id="sumTotal">Rs. {{ number_format($ad->price+250,0) }}</span></b></div>
-        <div class="modal-btns"><button onclick="closeBuyModal()" style="background:#f1f5f9;border:0;border-radius:999px;padding:14px;font-weight:800;cursor:pointer">Cancel</button><button onclick="confirmOrder()" style="background:#25D366;color:#fff;border:0;border-radius:999px;padding:14px;font-weight:800;cursor:pointer">✅ Confirm on WhatsApp</button></div>
-    </div>
-</div>
-
+<div class="modal-bg" id="buyModal" onclick="if(event.target===this) closeBuyModal()"><div class="modal"><div style="display:flex;justify-content:space-between;align-items:start"><h3>🛒 Confirm Your Order</h3><button onclick="closeBuyModal()" style="border:0;background:#f1f5f9;border-radius:50%;width:32px;height:32px;cursor:pointer;font-size:16px">✕</button></div><p>Neeche apni details bharo, order seller ko WhatsApp pe chala jaye ga.</p><label>Your Name *</label><input id="ordName" placeholder="e.g. Ahmed Khan"><label>Phone Number *</label><input id="ordPhone" placeholder="03xx-xxxxxxx"><label>Delivery Address *</label><textarea id="ordAddr" rows="2" placeholder="Full address with city"></textarea><label>Payment Method</label><select id="ordPay"><option>Cash on Delivery</option><option>JazzCash</option><option>Bank Transfer</option></select><div class="order-sum"><b>Order Summary</b><br>{{ $ad->title }}<br>Size: <b id="sumVar">{{ $firstSize['label'] }}</b> • Color: <b id="sumColor">{{ $firstColor['label'] }}</b> • Qty: <b id="sumQty">1</b> • Price: <b id="sumPrice">Rs. {{ number_format($basePrice,0) }}</b><br>Delivery: <b>Rs. 250</b> (Karachi) / 350 (Other Cities)<br><b>Total: <span id="sumTotal">Rs. {{ number_format($basePrice+250,0) }}</span></b></div><div class="modal-btns"><button onclick="closeBuyModal()" style="background:#f1f5f9;border:0;border-radius:999px;padding:14px;font-weight:800;cursor:pointer">Cancel</button><button onclick="confirmOrder()" style="background:#25D366;color:#fff;border:0;border-radius:999px;padding:14px;font-weight:800;cursor:pointer">✅ Confirm on WhatsApp</button></div></div></div>
 <script>
-let unitPrice = {{ $ad->price }};
-let curVar = @json($firstAvail['label']);
-let curColor = @json($firstColor);
+let variants = @json($variants);
+let unitPrice = {{ $basePrice }};
+let curVar = @json($firstSize['label']);
+let curColor = @json($firstColor['label']);
 let curMax = {{ $maxQty }};
 let curQty = 1;
 let curRating = 5;
+let colorMapJS = @json($colorMap);
 function changeImg(el){ document.getElementById('mainImg').src = el.src; document.querySelectorAll('.thumbs img').forEach(x=>x.classList.remove('active')); el.classList.add('active'); }
-function selectVar(btn){
-    if(btn.disabled || btn.classList.contains('disabled')) return;
-    document.querySelectorAll('#varPills .pill').forEach(b=>b.classList.remove('active'));
-    btn.classList.add('active');
-    curVar = btn.dataset.label; curMax = parseInt(btn.dataset.qty || '1'); curQty = 1;
-    document.getElementById('selectedVarLabel').textContent = '— ' + curVar;
-    document.getElementById('qtyInput').value = 1;
-    document.getElementById('qtyHint').textContent = 'Max ' + curMax + ' available';
-    const st = document.getElementById('stockLine');
-    st.textContent = '✅ In Stock — ' + curMax + ' available (Size ' + curVar + ')'; st.className = 'stock in';
-    updateTotal(); updateWhatsApp();
+function renderColorsForSize(sizeLabel){
+    let v = variants.find(x=>x.label===sizeLabel) || variants[0];
+    let row = document.getElementById('colorRow'); row.innerHTML = '';
+    v.colors.forEach((c,idx)=>{
+        let hex = colorMapJS[c.label.toLowerCase()] || '#ddd';
+        let btn = document.createElement('button'); btn.type='button';
+        btn.className='color-dot'+(idx===0?' active':''); btn.style.background=hex;
+        if(c.label.toLowerCase()==='white') btn.style.borderColor='#ddd';
+        if(!c.available) btn.style.opacity='.35';
+        btn.dataset.color=c.label; btn.dataset.qty=c.qty; btn.dataset.price=c.price;
+        btn.title=c.label+' - Rs. '+Number(c.price).toLocaleString('en-PK')+' ('+c.qty+' left)';
+        btn.onclick=()=>selectColor(btn); row.appendChild(btn);
+    });
+    let firstAvail = v.colors.find(c=>c.available) || v.colors[0];
+    if(firstAvail){ curColor = firstAvail.label; curMax = firstAvail.qty; unitPrice = parseFloat(firstAvail.price); document.getElementById('selectedColorLabel').textContent = '— ' + curColor; document.getElementById('colorAvailText').textContent = 'Available: ' + v.colors.map(c=>c.label+' (Rs. '+Number(c.price).toLocaleString('en-PK')+', '+c.qty+' left)').join(', '); row.querySelectorAll('.color-dot').forEach(b=>b.classList.toggle('active', b.dataset.color===curColor)); }
+    curQty = 1; document.getElementById('qtyInput').value=1; document.getElementById('qtyHint').textContent = 'Max ' + curMax + ' available';
+    let st = document.getElementById('stockLine'); if(curMax>0){ st.textContent='✅ In Stock — '+curMax+' available (Size '+sizeLabel+' • '+curColor+')'; st.className='stock in'; } else { st.textContent='❌ Out of Stock'; st.className='stock out'; }
 }
-function selectColor(btn){
-    document.querySelectorAll('#colorRow .color-dot').forEach(b=>b.classList.remove('active'));
-    btn.classList.add('active');
-    curColor = btn.dataset.color;
-    document.getElementById('selectedColorLabel').textContent = '— ' + curColor;
-    updateTotal(); updateWhatsApp();
-}
-function changeQty(d){
-    let n = curQty + d;
-    if(n < 1) n = 1; if(n > curMax){ alert('Sirf ' + curMax + ' available ha is size me'); n = curMax; }
-    curQty = n; document.getElementById('qtyInput').value = n; updateTotal(); updateWhatsApp();
-}
-function updateTotal(){
-    document.getElementById('qtyLabel').textContent = curQty;
-    document.getElementById('varLabel2').textContent = curVar + ' • ' + curColor;
-    document.getElementById('totalPrice').textContent = 'Rs. ' + (unitPrice * curQty).toLocaleString('en-PK');
-    document.getElementById('sumQty').textContent = curQty;
-    document.getElementById('sumVar').textContent = curVar;
-    document.getElementById('sumColor').textContent = curColor;
-    document.getElementById('sumPrice').textContent = 'Rs. ' + (unitPrice * curQty).toLocaleString('en-PK');
-    document.getElementById('sumTotal').textContent = 'Rs. ' + (unitPrice * curQty + 250).toLocaleString('en-PK');
-}
-function updateWhatsApp(){
-    const wa = document.getElementById('whatsBtn'); if(!wa) return;
-    const base = wa.href.split('?text=')[0];
-    const title = @json($ad->title);
-    wa.href = base + '?text=' + encodeURIComponent('Hi, I want ' + title + ' (Size ' + curVar + ', Color ' + curColor + ') - Qty: ' + curQty);
-}
+function selectVar(btn){ if(btn.disabled || btn.classList.contains('disabled')) return; document.querySelectorAll('#varPills .pill').forEach(b=>b.classList.remove('active')); btn.classList.add('active'); curVar = btn.dataset.label; document.getElementById('selectedVarLabel').textContent = '— ' + curVar; renderColorsForSize(curVar); updateTotal(); updateWhatsApp(); }
+function selectColor(btn){ document.querySelectorAll('#colorRow .color-dot').forEach(b=>b.classList.remove('active')); btn.classList.add('active'); curColor = btn.dataset.color; curMax = parseInt(btn.dataset.qty || '1'); unitPrice = parseFloat(btn.dataset.price || unitPrice); curQty = 1; document.getElementById('selectedColorLabel').textContent = '— ' + curColor; document.getElementById('qtyInput').value = 1; document.getElementById('qtyHint').textContent = 'Max ' + curMax + ' available'; let st = document.getElementById('stockLine'); if(curMax>0){ st.textContent='✅ In Stock — '+curMax+' available (Size '+curVar+' • '+curColor+')'; st.className='stock in'; } else { st.textContent='❌ Out of Stock'; st.className='stock out'; } updateTotal(); updateWhatsApp(); }
+function changeQty(d){ let n = curQty + d; if(n < 1) n = 1; if(n > curMax){ alert('Sirf ' + curMax + ' available ha is Size-Color me'); n = curMax; } curQty = n; document.getElementById('qtyInput').value = n; updateTotal(); updateWhatsApp(); }
+function updateTotal(){ document.getElementById('qtyLabel').textContent = curQty; document.getElementById('varLabel2').textContent = curVar + ' • ' + curColor; document.getElementById('priceVal').textContent = unitPrice.toLocaleString('en-PK'); document.getElementById('oldPrice').textContent = 'Rs. ' + Math.round(unitPrice*1.25).toLocaleString('en-PK'); document.getElementById('totalPrice').textContent = 'Rs. ' + (unitPrice * curQty).toLocaleString('en-PK'); document.getElementById('sumQty').textContent = curQty; document.getElementById('sumVar').textContent = curVar; document.getElementById('sumColor').textContent = curColor; document.getElementById('sumPrice').textContent = 'Rs. ' + (unitPrice * curQty).toLocaleString('en-PK'); document.getElementById('sumTotal').textContent = 'Rs. ' + (unitPrice * curQty + 250).toLocaleString('en-PK'); }
+function updateWhatsApp(){ const wa = document.getElementById('whatsBtn'); if(!wa) return; const base = wa.href.split('?text=')[0]; const title = @json($ad->title); wa.href = base + '?text=' + encodeURIComponent('Hi, I want ' + title + ' (Size ' + curVar + ', Color ' + curColor + ') - Qty: ' + curQty + ' - Rs. ' + (unitPrice*curQty)); }
 function openBuyModal(){ updateTotal(); document.getElementById('buyModal').classList.add('open'); }
 function closeBuyModal(){ document.getElementById('buyModal').classList.remove('open'); }
-function confirmOrder(){
-    const name = document.getElementById('ordName').value.trim();
-    const phone = document.getElementById('ordPhone').value.trim();
-    const addr = document.getElementById('ordAddr').value.trim();
-    const pay = document.getElementById('ordPay').value;
-    if(!name || !phone || !addr){ alert('Bhe, Name + Phone + Address teeno zaroori ha'); return; }
-    const title = @json($ad->title);
-    const msg = '🛒 NEW ORDER\n\nProduct: ' + title + '\nSize: ' + curVar + '\nColor: ' + curColor + '\nQty: ' + curQty + '\nPrice: Rs. ' + (unitPrice*curQty).toLocaleString('en-PK') + '\n\nName: ' + name + '\nPhone: ' + phone + '\nAddress: ' + addr + '\nPayment: ' + pay;
-    const waNum = @json($waNum);
-    if(!waNum){ alert('Seller ka WhatsApp number nahi ha, Call kar lo'); return; }
-    window.open('https://wa.me/' + waNum + '?text=' + encodeURIComponent(msg), '_blank');
-    closeBuyModal();
-}
-document.querySelectorAll('#starInput span').forEach(s=>{
-    s.addEventListener('click', ()=>{ curRating = parseInt(s.dataset.v); document.querySelectorAll('#starInput span').forEach((x,i)=>{ x.classList.toggle('active', i < curRating); }); });
-    s.addEventListener('mouseenter', ()=>{ document.querySelectorAll('#starInput span').forEach((x,i)=>{ x.classList.toggle('active', i < parseInt(s.dataset.v)); }); });
-});
+function confirmOrder(){ const name = document.getElementById('ordName').value.trim(); const phone = document.getElementById('ordPhone').value.trim(); const addr = document.getElementById('ordAddr').value.trim(); const pay = document.getElementById('ordPay').value; if(!name || !phone || !addr){ alert('Bhe, Name + Phone + Address teeno zaroori ha'); return; } const title = @json($ad->title); const msg = '🛒 NEW ORDER\n\nProduct: ' + title + '\nSize: ' + curVar + '\nColor: ' + curColor + '\nQty: ' + curQty + '\nPrice: Rs. ' + (unitPrice*curQty).toLocaleString('en-PK') + '\n\nName: ' + name + '\nPhone: ' + phone + '\nAddress: ' + addr + '\nPayment: ' + pay; const waNum = @json($waNum); if(!waNum){ alert('Seller ka WhatsApp number nahi ha, Call kar lo'); return; } window.open('https://wa.me/' + waNum + '?text=' + encodeURIComponent(msg), '_blank'); closeBuyModal(); }
+document.querySelectorAll('#starInput span').forEach(s=>{ s.addEventListener('click', ()=>{ curRating = parseInt(s.dataset.v); document.querySelectorAll('#starInput span').forEach((x,i)=>{ x.classList.toggle('active', i < curRating); }); }); s.addEventListener('mouseenter', ()=>{ document.querySelectorAll('#starInput span').forEach((x,i)=>{ x.classList.toggle('active', i < parseInt(s.dataset.v)); }); }); });
 document.querySelectorAll('#starInput span').forEach(x=>x.classList.add('active'));
-function submitReview(){
-    const name = document.getElementById('revName').value.trim();
-    const text = document.getElementById('revText').value.trim();
-    const variation = document.getElementById('revVar').value.trim() || (curVar + ' • ' + curColor);
-    if(!name || !text){ alert('Name aur Review likhna zaroori ha bhe'); return; }
-    const stars = '★'.repeat(curRating) + '☆'.repeat(5-curRating);
-    const card = document.createElement('div'); card.className = 'rev-card';
-    card.innerHTML = '<div class="rev-head"><div class="rev-ava">' + name.charAt(0).toUpperCase() + '</div><div style="flex:1"><b>' + name + '</b> <span style="font-size:11px;background:#fdf2f8;color:{{ $hdrBg }};padding:3px 8px;border-radius:999px;font-weight:700">Bought: ' + variation + '</span><div style="font-size:12px;color:#888">Just now • Verified Purchase ✓</div></div><span class="stars" style="font-size:15px">' + stars + '</span></div><p style="font-size:14.5px;line-height:1.7;color:#444;margin:12px 0 0">' + text.replace(/</g,'&lt;') + '</p>';
-    document.getElementById('reviewList').prepend(card);
-    document.getElementById('revName').value=''; document.getElementById('revText').value=''; document.getElementById('revVar').value='';
-    document.getElementById('revMsg').textContent = '✅ Shukriya! Review add ho gaya.';
-    setTimeout(()=>{ document.getElementById('revMsg').textContent=''; }, 3000);
-}
+function submitReview(){ const name = document.getElementById('revName').value.trim(); const text = document.getElementById('revText').value.trim(); const variation = document.getElementById('revVar').value.trim() || (curVar + ' • ' + curColor); if(!name || !text){ alert('Name aur Review likhna zaroori ha bhe'); return; } const stars = '★'.repeat(curRating) + '☆'.repeat(5-curRating); const card = document.createElement('div'); card.className = 'rev-card'; card.innerHTML = '<div class="rev-head"><div class="rev-ava">' + name.charAt(0).toUpperCase() + '</div><div style="flex:1"><b>' + name + '</b> <span style="font-size:11px;background:#fdf2f8;color:{{ $hdrBg }};padding:3px 8px;border-radius:999px;font-weight:700">Bought: ' + variation + '</span><div style="font-size:12px;color:#888">Just now • Verified Purchase ✓</div></div><span class="stars" style="font-size:15px">' + stars + '</span></div><p style="font-size:14.5px;line-height:1.7;color:#444;margin:12px 0 0">' + text.replace(/</g,'&lt;') + '</p>'; document.getElementById('reviewList').prepend(card); document.getElementById('revName').value=''; document.getElementById('revText').value=''; document.getElementById('revVar').value=''; document.getElementById('revMsg').textContent = '✅ Shukriya! Review add ho gaya.'; setTimeout(()=>{ document.getElementById('revMsg').textContent=''; }, 3000); }
 </script>
 @endsection
