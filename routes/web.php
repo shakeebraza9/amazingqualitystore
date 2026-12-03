@@ -2,6 +2,9 @@
 
 use Illuminate\Support\Facades\Route;
 use App\Models\User;
+use App\Http\Controllers\Auth\CustomerAuthController;
+use App\Http\Controllers\AdController;
+use App\Http\Controllers\StoreController;
 /*
 |--------------------------------------------------------------------------
 | Web Routes
@@ -23,8 +26,33 @@ Route::get('/category/{id}', [App\Http\Controllers\HomeController::class, 'categ
 
 Route::get('/products/{id}', [App\Http\Controllers\HomeController::class, 'product']);
 
-Route::get('/shop', [App\Http\Controllers\HomeController::class, 'shop'])->name('shop.index');;
-Route::get('/shopdata', [App\Http\Controllers\HomeController::class, 'shopData'])->name('shop.data');;
+Route::get('/shop', [App\Http\Controllers\HomeController::class, 'shop'])->name('shop.index');
+Route::get('/shopdata', [App\Http\Controllers\HomeController::class, 'shopData'])->name('shop.data');
+
+
+Route::get('/store', [StoreController::class, 'index'])->name('store.index');
+Route::get('/store/ad/{id}', [StoreController::class, 'show'])->name('store.show');
+Route::get('/store/{category}', [StoreController::class, 'category'])->name('store.category');
+
+
+Route::middleware('guest')->group(function () {
+    Route::get('/login', [CustomerAuthController::class, 'showLogin'])->name('login');
+    Route::post('/login', [CustomerAuthController::class, 'login'])->name('login.post');
+
+    Route::get('/register', [CustomerAuthController::class, 'showRegister'])->name('register');
+    Route::post('/register', [CustomerAuthController::class, 'register'])->name('register.post');
+});
+
+Route::middleware('auth')->group(function () {
+    Route::get('/post-ad', [AdController::class, 'create'])->name('user.post_ad');
+    Route::post('/post-ad', [AdController::class, 'store'])->name('user.post_ad.store');
+    Route::delete('/post-ad/{ad}', [AdController::class, 'destroy'])->name('user.post_ad.delete');
+});
+
+// Authenticated Routes (Logout)
+Route::post('/logout', [CustomerAuthController::class, 'logout'])
+    ->middleware('auth')
+    ->name('logout');
 
 
 // Route::post('/cart/add_to_cart', [App\Http\Controllers\HomeController::class, 'add_to_cart']);
