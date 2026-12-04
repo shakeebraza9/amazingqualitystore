@@ -64,7 +64,7 @@
         /* Main row */
         .new-header-inner{max-width:1280px;margin:0 auto;padding:16px 20px;display:flex;align-items:center;gap:32px}
         .new-logo{flex-shrink:0}
-        .new-logo img{height:68px;width:auto;object-fit:contain;display:block}
+        .new-logo img{height:68px;width:auto;object-fit:contain;display:block;transform: scale(1.7);}
         .brand-name{font-weight:800;font-size:22px;color:#111;text-decoration:none;white-space:nowrap}
         /* Search - sirf 1 bar, koi alag icon nhi */
         .new-search{flex:1;max-width:580px;display:flex;border:1.5px solid #e8e8e8;border-radius:999px;overflow:hidden;background:#fafafa;margin:0 auto}
@@ -208,17 +208,18 @@
                         @endforeach
                     </ul>
                 </li>
-                @foreach($otherMenu as $page)
+                <!-- @foreach($otherMenu as $page)
                     @php $kids = $page->children ?? collect(); if(!($kids instanceof \Illuminate\Support\Collection)) $kids = collect($kids); @endphp
                     <li>
                         <a href="{{ URL::to($page->link ?? $page->url ?? '/') }}">{{ $page->title ?? $page->name ?? 'Link' }} @if($kids->count()>0)<i class="an an-angle-down"></i>@endif</a>
                         @if($kids->count()>0)<ul class="sub-menu">@foreach($kids as $child)<li><a href="{{ URL::to($child->link ?? $child->url ?? '/') }}">{{ $child->title ?? $child->name }}</a></li>@endforeach</ul>@endif
                     </li>
-                @endforeach
-                @if($otherMenu->isEmpty())
-                    <li><a href="{{ URL::to('/about') }}">About</a></li>
-                    <li><a href="{{ URL::to('/contact') }}">Contact</a></li>
-                @endif
+                @endforeach -->
+                <!-- @if($otherMenu->isEmpty()) -->
+                   
+                <!-- @endif -->
+                  <li><a href="{{ URL::to('pages/about-us') }}">About</a></li>
+                    <li><a href="{{ URL::to('pages/contact-us') }}">Contact</a></li>
                 <li><a href="{{ URL::to('/post-ad') }}" class="nav-cta">Post an Ad</a></li>
             </ul>
         </nav>
