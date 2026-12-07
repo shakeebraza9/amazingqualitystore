@@ -187,26 +187,13 @@ public function shop(Request $request)
     // Handle sorting
     if ($request->filled('sort')) {
         $sortBy = $request->input('sort');
-
         switch ($sortBy) {
-            case 'latest':
-                $data->orderBy('id', 'desc');
-                break;
-            case 'ascending':
-                $data->orderBy('title', 'asc');
-                break;
-            case 'descending':
-                $data->orderBy('title', 'desc');
-                break;
-            case 'low_to_high':
-                $data->orderBy('price', 'asc');
-                break;
-            case 'high_to_low':
-                $data->orderBy('price', 'desc');
-                break;
-            default:
-                $data->orderBy('id', 'desc');
-                break;
+            case 'latest': $data->orderBy('id', 'desc'); break;
+            case 'ascending': $data->orderBy('title', 'asc'); break;
+            case 'descending': $data->orderBy('title', 'desc'); break;
+            case 'low_to_high': $data->orderBy('price', 'asc'); break;
+            case 'high_to_low': $data->orderBy('price', 'desc'); break;
+            default: $data->orderBy('id', 'desc'); break;
         }
     } else {
         $data->orderBy('id', 'desc');
@@ -232,7 +219,6 @@ public function shop(Request $request)
         if (!$collection) {
             return back();
         }
-
         $productCollectionIds = ProductCollection::where('collection_id', $collection->id)->pluck('product_id');
         $data->whereIn('id', $productCollectionIds);
         $col = $request->collection;
@@ -240,7 +226,7 @@ public function shop(Request $request)
         $col = '';
     }
 
-    // Handle Availability (In Stock / Out of Stock) filter accurately
+    // Handle Availability - Variation aware
     $numStockCols = array_values(array_filter(
         ['stock', 'qty', 'quantity'],
         fn ($colName) => Schema::hasColumn($productTable, $colName)
@@ -250,41 +236,89 @@ public function shop(Request $request)
         fn ($colName) => Schema::hasColumn($productTable, $colName)
     ));
 
+    // Variation table cols for stock check
+    $varNumCols = [];
+    $varBoolCols = [];
+    $variationTable = null;
+    if ($hasVariationsRelation) {
+        $variationInstance = $productModel->variations()->getRelated();
+        $variationTable = $variationInstance->getTable();
+        $varNumCols = array_values(array_filter(
+            ['stock', 'qty', 'quantity'],
+            fn ($c) => Schema::hasColumn($variationTable, $c)
+        ));
+        $varBoolCols = array_values(array_filter(
+            ['is_in_stock', 'in_stock', 'is_available'],
+            fn ($c) => Schema::hasColumn($variationTable, $c)
+        ));
+    }
+
     if ($request->filled('stock')) {
         $stockFilter = $request->stock;
 
         if ($stockFilter === 'in_stock') {
-            if (count($numStockCols) > 0 || count($boolStockCols) > 0) {
-                $data->where(function ($query) use ($numStockCols, $boolStockCols) {
-                    $first = true;
-                    foreach ($numStockCols as $colName) {
-                        $query->{$first ? 'where' : 'orWhere'}($colName, '>', 0);
-                        $first = false;
-                    }
-                    foreach ($boolStockCols as $colName) {
-                        $query->{$first ? 'where' : 'orWhere'}($colName, 1);
-                        $first = false;
-                    }
-                });
-            }
+            $data->where(function ($q) use ($numStockCols, $boolStockCols, $hasVariationsRelation, $varNumCols, $varBoolCols) {
+                // Parent stock
+                $hasParentCheck = false;
+                foreach ($numStockCols as $colName) {
+                    $q->{$hasParentCheck ? 'orWhere' : 'where'}($colName, '>', 0);
+                    $hasParentCheck = true;
+                }
+                foreach ($boolStockCols as $colName) {
+                    $q->{$hasParentCheck ? 'orWhere' : 'where'}($colName, 1);
+                    $hasParentCheck = true;
+                }
+                // Koi 1 variation bhi In Stock ho to product In Stock
+                if ($hasVariationsRelation && (count($varNumCols) > 0 || count($varBoolCols) > 0)) {
+                    $q->orWhereHas('variations', function ($vq) use ($varNumCols, $varBoolCols) {
+                        $vq->where(function ($sub) use ($varNumCols, $varBoolCols) {
+                            $first = true;
+                            foreach ($varNumCols as $c) {
+                                $sub->{$first ? 'where' : 'orWhere'}($c, '>', 0);
+                                $first = false;
+                            }
+                            foreach ($varBoolCols as $c) {
+                                $sub->{$first ? 'where' : 'orWhere'}($c, 1);
+                                $first = false;
+                            }
+                        });
+                    });
+                }
+                // Agar na parent me stock column ha na variation me, to sab ko In Stock maano
+                if (!$hasParentCheck && !($hasVariationsRelation && (count($varNumCols) > 0 || count($varBoolCols) > 0))) {
+                    $q->whereRaw('1 = 1');
+                }
+            });
         } elseif ($stockFilter === 'out_of_stock') {
-            if (count($numStockCols) > 0 || count($boolStockCols) > 0) {
-                $data->where(function ($query) use ($numStockCols, $boolStockCols) {
-                    foreach ($numStockCols as $colName) {
-                        $query->where(function ($sub) use ($colName) {
-                            $sub->where($colName, '<=', 0)->orWhereNull($colName);
+            $data->where(function ($q) use ($numStockCols, $boolStockCols, $hasVariationsRelation, $varNumCols, $varBoolCols) {
+                // Parent out of stock
+                foreach ($numStockCols as $colName) {
+                    $q->where(function ($sub) use ($colName) {
+                        $sub->where($colName, '<=', 0)->orWhereNull($colName);
+                    });
+                }
+                foreach ($boolStockCols as $colName) {
+                    $q->where(function ($sub) use ($colName) {
+                        $sub->where($colName, 0)->orWhereNull($colName);
+                    });
+                }
+                // Aur koi bhi variation In Stock na ho
+                if ($hasVariationsRelation && (count($varNumCols) > 0 || count($varBoolCols) > 0)) {
+                    $q->whereDoesntHave('variations', function ($vq) use ($varNumCols, $varBoolCols) {
+                        $vq->where(function ($sub) use ($varNumCols, $varBoolCols) {
+                            $first = true;
+                            foreach ($varNumCols as $c) {
+                                $sub->{$first ? 'where' : 'orWhere'}($c, '>', 0);
+                                $first = false;
+                            }
+                            foreach ($varBoolCols as $c) {
+                                $sub->{$first ? 'where' : 'orWhere'}($c, 1);
+                                $first = false;
+                            }
                         });
-                    }
-                    foreach ($boolStockCols as $colName) {
-                        $query->where(function ($sub) use ($colName) {
-                            $sub->where($colName, 0)->orWhereNull($colName);
-                        });
-                    }
-                });
-            } else {
-                // Agar products table mein koi stock column hi nahi to out_of_stock par koi match nahi hoga
-                $data->whereRaw('1 = 0');
-            }
+                    });
+                }
+            });
         }
     }
 
@@ -298,7 +332,6 @@ public function shop(Request $request)
             ['title', 'name', 'size', 'color', 'value'],
             fn ($colName) => Schema::hasColumn($variationTable, $colName)
         ));
-
         $varColorCols = array_values(array_filter(
             ['color_code', 'hex'],
             fn ($colName) => Schema::hasColumn($variationTable, $colName)
@@ -325,17 +358,14 @@ public function shop(Request $request)
         }
     }
 
-    // Har page par exact 12 cards
     $data = $data->paginate(12);
 
-    // Fetch categories and collections for filtering options
     $categories = Category::with('children.children')->where('is_enable', 1)->whereNull('parent_id')->get();
     $collections = Collection::where('is_enable', 1)->get();
 
     $getcategories = $request->filled('category') ? $request->category : null;
     $getCollection = $request->filled('collection') ? $request->collection : null;
 
-    // Global discount
     $discountSetting = DB::table('settings')->where('field', 'discount_percent')->first();
     $discountPercent = $discountSetting ? floatval($discountSetting->value) : 0;
 
@@ -346,7 +376,6 @@ public function shop(Request $request)
         }
     }
 
-    // Top Rated Products (sidebar filter ke neeche ke liye)
     $topRatedQuery = $hasVariationsRelation ? Product::with(['variations']) : Product::query();
     if (Schema::hasColumn($productTable, 'rating')) {
         $topRatedQuery->orderBy('rating', 'desc');
@@ -362,7 +391,6 @@ public function shop(Request $request)
         }
     }
 
-    // Related / Suggestions Products (neeche ke section ke liye)
     $currentIds = $data->pluck('id')->toArray();
     $relatedQuery = ($hasVariationsRelation ? Product::with(['variations']) : Product::query())
         ->whereNotIn('id', $currentIds);
