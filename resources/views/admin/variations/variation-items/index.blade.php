@@ -143,7 +143,7 @@ href="{{asset('admin/assets/node_modules/datatables.net-bs4/css/responsive.dataT
                      <div class="card-body">  
                          <form method="post" action="{{URL::to('/admin/variations_items/store')}}">
                              @csrf
-                                <input type="hidden" name="Attribute_id" value="{{$value->id}}" />
+                                <input type="hidden" name="Attribute_id" value="{{$variation->id}}" />
                                 
                                      <div class="form-group">
                                          <label class="form-label" >Title</label>

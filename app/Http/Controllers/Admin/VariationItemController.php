@@ -39,22 +39,16 @@ class VariationItemController extends Controller
      * Create a new controller instance.
      * @return void
      */
-    public function index(Request $request,$id)
-    {
+public function index(Request $request, $id)
+{
+    $attributeId = Crypt::decryptString($id);
+    $variation = Attribute::findOrFail($attributeId);
 
-        $value = Value::find(Crypt::decryptString($id));
-        $variation= Attribute::find(crypt::decryptString($id));
-        if($value == false){
-            return back()->with('warning','Record Not Found');
-        };
+    $values = Value::where('attribute_id', $variation->id)->get();
+    $pageItems = $values;
 
-        $pageItems = Value::where('attribute_id',$value->id)
-        ->get();
-
-    
-        return view('admin.variations.variation-items.index',compact('value','pageItems','variation')); 
-
-    }
+    return view('admin.variations.variation-items.index', compact('values', 'pageItems', 'variation'));
+}
 
     
 

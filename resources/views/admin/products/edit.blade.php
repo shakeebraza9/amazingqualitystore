@@ -188,6 +188,7 @@
 
                     @include('admin.products.description')
                     @include('admin.products.gallery')
+                    @include('admin.products.measure')
                     @include('admin.products.seo')
 
                 </div>
@@ -440,6 +441,8 @@ $('#variations-Submit').click(function() {
 
     // handle product from submite
 
+// handle product from submite
+
     $('#btnSubmit').click(function() {
         // Inputs
         var id = $('input[name="id"]').val();
@@ -469,6 +472,29 @@ $('#variations-Submit').click(function() {
         var selectedImages = $('#gallery').val();
         console.log(id);
 
+        // ===== MEASUREMENT - COLLECT - YEHI MISSING THA =====
+        var measure_enabled = $('#measure_enabled').is(':checked') ? 1 : 0;
+        // Radio se lo, kyunki type ab pills / radio ha
+        var measure_type = $('input[name="measure_type"]:checked').val() || $('#measure_type').val() || 'shoes';
+        var measure_unit = $('#measure_unit').val();
+        var measure_image = $('#measure_image').val(); // filemanager/... jaisa Thumbnail me aata ha
+        var measure_title = $('#measure_title').val();
+        var measure_text = $('#measure_text').val();
+        var measure_min = $('#measure_min').val();
+        var measure_max = $('#measure_max').val();
+
+        var measure_data = [];
+        $('#measureTableBody tr').each(function(){
+            var uk = $(this).find('input[name*="[uk]"]').val();
+            var eu = $(this).find('input[name*="[eu]"]').val();
+            var us = $(this).find('input[name*="[us]"]').val();
+            var cm = $(this).find('input[name*="[cm]"]').val();
+            if(uk || eu || us || cm){
+                measure_data.push({uk: uk || '', eu: eu || '', us: us || '', cm: cm || ''});
+            }
+        });
+        console.log('MEASURE:', measure_enabled, measure_type, measure_image, measure_data);
+
         // Ajax request
         $.ajax({
             url: '{{ route("update-Products", ":id") }}'.replace(':id', id),
@@ -489,15 +515,24 @@ $('#variations-Submit').click(function() {
                 hover_image: hover_imageValue,
                 category_id: selectedCategoryId,
                 collections: selectedCollections,
-                gallery: selectedImages
+                gallery: selectedImages,
+                // ===== MEASUREMENT - SEND =====
+                measure_enabled: measure_enabled,
+                measure_type: measure_type,
+                measure_unit: measure_unit,
+                measure_image: measure_image,
+                measure_title: measure_title,
+                measure_text: measure_text,
+                measure_min: measure_min,
+                measure_max: measure_max,
+                measure_data: measure_data
             },
             success: function(response) {
                 alert(response.success)
             },
             error: function(xhr, status, error) {
-                // console.error(status, error);
+                console.log(xhr.responseText);
                 alert(status,error)
-
             }
         });
     });

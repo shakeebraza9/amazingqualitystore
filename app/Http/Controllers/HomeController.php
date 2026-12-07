@@ -448,28 +448,25 @@ public function shop(Request $request)
      /**
      * Show the application dashboard.
      * @return \Illuminate\Contracts\Support\Renderable
-     */public function product($id)
+     */
+
+     public function product($id)
 {
-    // Fetch product with variations
     $product = Product::with(['variations.attributes.values', 'variations.attributes.attribute'])
         ->where('slug', $id)
         ->firstOrFail();
 
-    // Get related products randomly
     $releated_products = Product::orderByRaw('RAND()')->limit(5)->get();
 
-    // ✅ Get discount percent value from settings
+    // Discount percent (backend settings se)
     $discountSetting = DB::table('settings')->where('field', 'discount_percent')->first();
-    $discount = 0;
+    $discount = ($discountSetting && is_numeric($discountSetting->value)) ? (float) $discountSetting->value : 0;
 
-    if ($discountSetting && is_numeric($discountSetting->value)) {
-        $discount = (float) $discountSetting->value;
-    }
+    // Original price (discount se PEHLE) - view me cut-price dikhane ke liye
+    $originalPrice = (float) $product->price;
 
-    // 🟢 Apply discount on main product price if applicable
     if ($discount > 0 && $product->price > 0) {
-        $discountAmount = ($product->price * $discount) / 100;
-        $product->price = round($product->price - $discountAmount, 2);
+        $product->price = round($product->price - ($product->price * $discount) / 100, 2);
     }
 
     $attributes = [];
@@ -479,22 +476,23 @@ public function shop(Request $request)
     foreach ($product->variations as $variation) {
         foreach ($variation->attributes as $attribute) {
 
-            // 🟢 Apply discount to variation price
-            $variationPrice = $variation->price;
+            $originalVariationPrice = (float) $variation->price;
+            $variationPrice = $originalVariationPrice;
             if ($discount > 0 && $variationPrice > 0) {
                 $variationPrice = round($variationPrice - ($variationPrice * $discount) / 100, 2);
             }
 
             $variations[] = [
-                'variation_id'     => $variation->id,
-                'sku'              => $variation->sku,
-                'quantity'         => $variation->quantity,
-                'price'            => $variationPrice,
-                'image'            => $variation->image,
-                'attribute_id'     => $attribute->attribute->id,
-                'attribute_title'  => $attribute->attribute->title,
-                'value_id'         => $attribute->values->id,
-                'value_title'      => $attribute->values->title,
+                'variation_id'    => $variation->id,
+                'sku'             => $variation->sku,
+                'quantity'        => $variation->quantity,
+                'price'           => $variationPrice,          // discounted
+                'original_price'  => $originalVariationPrice,  // discount se pehle
+                'image'           => $variation->image,
+                'attribute_id'    => $attribute->attribute->id,
+                'attribute_title' => $attribute->attribute->title,
+                'value_id'        => $attribute->values->id,
+                'value_title'     => $attribute->values->title,
             ];
 
             $attributes[$attribute->attribute->id] = $attribute->attribute->toArray();
@@ -507,10 +505,11 @@ public function shop(Request $request)
         'attributes',
         'values',
         'variations',
-        'releated_products'
+        'releated_products',
+        'discount',
+        'originalPrice'
     ));
 }
-
 
 
     /**
@@ -559,5 +558,42 @@ public function shop(Request $request)
         $subscriber->save();
         return response()->json(['message' => 'Subscription successful'], 200);
     }
+
+
+public function storeReview(\Illuminate\Http\Request $request)
+{
+    $request->validate([
+        'product_id' => 'required|integer',
+        'rating' => 'required|integer|min:1|max:5',
+        'comment' => 'required|string|max:2000',
+    ]);
+
+    // ===== 1 USER = 1 REVIEW PER PRODUCT - CHECK =====
+    $alreadyReviewed = \App\Models\Review::where('user_id', auth()->id())
+        ->where(function($q) use ($request){
+            $q->where('product_id', $request->product_id)
+              ->orWhere('ad_id', $request->product_id);
+        })->exists();
+
+    if($alreadyReviewed){
+        return back()->with('error', 'You have already reviewed this product. You can only submit 1 review per product.');
+    }
+
+    \App\Models\Review::create([
+        'product_id' => $request->product_id,
+        'ad_id' => $request->product_id,
+        'user_id' => auth()->id(),
+        'name' => auth()->user()->name ?? 'Customer',
+        'customer_name' => auth()->user()->name ?? 'Customer',
+        'rating' => $request->rating,
+        'comment' => $request->comment,
+        'review' => $request->comment,
+        'variation' => $request->variation,
+        'size' => $request->variation,
+        'status' => 'approved',
+    ]);
+
+    return back()->with('success', 'Thank you! Your review has been submitted.');
+}
 
 }

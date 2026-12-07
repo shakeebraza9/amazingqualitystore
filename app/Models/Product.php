@@ -36,8 +36,28 @@ class Product extends Model
         "is_enable",
         "created_at",
         "updated_at",
+        // ===== MEASUREMENT - GENERIC =====
+        // shoes / cloth / perfume / kuch bhi - sab isi se chalega
+        "measure_enabled",
+        "measure_type",
+        "measure_title",
+        "measure_text",
+        "measure_image",
+        "measure_unit",
+        "measure_data",
+        "measure_min",
+        "measure_max",
     ];
 
+    /**
+     * The attributes that should be cast.
+     */
+    protected $casts = [
+        "measure_enabled" => "boolean",
+        "measure_data" => "array",
+        "measure_min" => "float",
+        "measure_max" => "float",
+    ];
 
     // Relationship to itself for parent-child relationship
     public function variations()
@@ -51,8 +71,39 @@ class Product extends Model
          return $this->hasMany(ProductCollection::class, 'product_id');
      }
 
-    function generateAttributeCombinations($atts) {
+    // ===== MEASUREMENT HELPERS - GENERIC =====
+    public function hasMeasure()
+    {
+        return (bool) $this->measure_enabled && !empty($this->measure_data);
+    }
 
+    public function getMeasureData()
+    {
+        if (is_array($this->measure_data)) {
+            return $this->measure_data;
+        }
+        if (is_string($this->measure_data) && !empty($this->measure_data)) {
+            return json_decode($this->measure_data, true) ?: [];
+        }
+        return [];
+    }
+
+    public function getMeasureTitle()
+    {
+        return $this->measure_title ?: 'Size & Measurement Guide';
+    }
+
+    public function getMeasureText()
+    {
+        return $this->measure_text ?: 'Measure and match with the chart below.';
+    }
+
+    public function getMeasureUnit()
+    {
+        return $this->measure_unit ?: 'CM';
+    }
+
+    function generateAttributeCombinations($atts) {
 
         $attributes = [];
         foreach ($atts as $key => $value) {
@@ -113,9 +164,6 @@ class Product extends Model
         return Category::where('id',$this->category_id)->first();
         
     }
-
-
-
 
    
 }

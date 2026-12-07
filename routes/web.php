@@ -25,6 +25,7 @@ Route::get('/', [App\Http\Controllers\HomeController::class, 'home'])->name('hom
 Route::get('/category/{id}', [App\Http\Controllers\HomeController::class, 'category']);
 
 Route::get('/products/{id}', [App\Http\Controllers\HomeController::class, 'product']);
+Route::post('/product/review/store', [App\Http\Controllers\HomeController::class, 'storeReview'])->name('product.review.store')->middleware('auth');
 
 Route::get('/shop', [App\Http\Controllers\HomeController::class, 'shop'])->name('shop.index');
 Route::get('/shopdata', [App\Http\Controllers\HomeController::class, 'shopData'])->name('shop.data');
